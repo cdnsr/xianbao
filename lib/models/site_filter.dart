@@ -27,19 +27,35 @@ import 'article.dart';
 /// 判定语义逐条对齐线上 `theme/xianbao_theme/script/app/{list,core}.js` 与
 /// `script/meta.php`：
 ///
-/// - 关键词按 `#` / `|` / `<br>` / 换行拆成词后做**字面量**包含匹配
-///   （`indexOf`，大小写敏感，空词丢弃）——改版后正则已下线，词内的 `.` `?`
-///   等符号一律按普通字符处理；
+/// - 关键词先按 `#` / `|` / `<br>` / 换行分组，组内再按空白拆词：
+///   **组内是「且」、组间是「或」**，大小写不敏感（2026-11 起网站如此；
+///   旧版是逐词 OR + 大小写敏感）。词内 `.` `?` 等符号按普通字符处理；
 /// - 规则行内每组字段是「关键词(gjc) 空或命中 **且** 屏蔽词(pbc) 空或不命中」；
 /// - 行与行之间 **OR**：任一行通过即保留，全空行直通；
 /// - `li.article-list.top` 置顶条目豁免主列表的两种筛选（网站两个入口都跳过）。
+///
+/// 2026-12 又跟进了一批站点改动：
+///
+/// - 推送的 `catename` 升级成「频道-顶层-商城」，旧三段串在 `catename_legacy`；
+///   站点自己的分类/范围判定一律回退 legacy，[ArticleListItem.fromPushMap] 同步；
+/// - 规则行新增 `title_scope`（`all`/`split`）与「标题:」「内容:」前缀，
+///   标题/内容分开匹配；`mall_gjc`/`mall_pbc` 在两条路径都生效；
+/// - 分类规则支持新内容词表 `xb_uc_tax_map`（`data-cate`/`data-subcate` 令牌）
+///   与范围别名 `xb_uc_tax_scope_map`；
+/// - 平台条目除了值得买 `smzdm`，还有慢慢买 `manmanmai`，都走同一套平台分支；
+/// - 平台推送没有 `datetime`/`shorttime`，只有 `posttime`（秒级时间戳）。
 
 /// 换行/分隔符拆词用的分割符，与网站的 `xb_kwHit` 拆分规则一致。
 final RegExp _wordSplitter = RegExp(r'\||#|<br>|\r\n|\r|\n');
 
+/// 组内空白分隔（网站 2026-11 起「组内空格 = 同时含」）。
+final RegExp _spaceSplitter = RegExp(r'[\s\u3000\u00A0]+');
+
 /// 价格提取用的正则，与 meta.php 的价格提取 IIFE 完全一致：
 /// 标题里的 `¥12.5` / `12.5元` 都算价格（主列表条目没有 `data-price` 时用它补齐）。
-final RegExp _titlePrice = RegExp(r'[¥￥]\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*元');
+final RegExp _titlePrice = RegExp(
+  r'[¥￥]\s*(\d+(?:\.\d+)?)|(\d+(?:\.\d+)?)\s*元',
+);
 
 /// `xb_config` 的 JS 对象字面量字段（值可能是引号串、数字或裸变量）。
 final RegExp _configField = RegExp(
@@ -52,16 +68,185 @@ final RegExp _statusField = RegExp(r'(^|[,{[])\s*"?Status"?\s*:');
 final Map<String, List<String>> _wordCache = <String, List<String>>{};
 const int _wordCacheLimit = 256;
 
-/// `xb_kwHit`：把 [pattern] 拆成词，任一词被 [text] 字面量包含即命中。
+/// 网站 2026-11 起的拆词口径：先按 `#` / `|` / `<br>` / 换行分组，
+/// 组内再按空白拆词——**组内是「且」、组间是「或」**，且大小写不敏感。
+/// （旧版是逐词 OR + 大小写敏感，和现在的网站对不上。）
+final Map<String, List<List<String>>> _groupCache =
+    <String, List<List<String>>>{};
+const int _groupCacheLimit = 256;
+
+List<List<String>> keywordGroups(String pattern) {
+  if (pattern.isEmpty) return const <List<String>>[];
+  final cached = _groupCache[pattern];
+  if (cached != null) return cached;
+  final groups = <List<String>>[];
+  for (final part in pattern.split(_wordSplitter)) {
+    final words = <String>[];
+    for (final word in part.split(_spaceSplitter)) {
+      final trimmed = word.trim();
+      if (trimmed.isNotEmpty) words.add(trimmed.toLowerCase());
+    }
+    if (words.isNotEmpty) groups.add(words);
+  }
+  if (_groupCache.length >= _groupCacheLimit) _groupCache.clear();
+  _groupCache[pattern] = groups;
+  return groups;
+}
+
+/// 站点 2026-12 的内容分类词表（`window.xb_uc_tax_map`）与范围别名
+/// （`window.xb_uc_tax_scope_map`）。网站把「食品饮料」这类标签当作分类规则的
+/// 一等公民，条目本体只带 `data-cate`/`data-subcate` 令牌；这里照抄同一套词典。
+class _TaxEntry {
+  final String? main;
+  final bool mainIsSub;
+  final List<String> names;
+
+  const _TaxEntry({this.main, this.mainIsSub = false, this.names = const []});
+}
+
+class XbTaxonomy {
+  static Map<String, _TaxEntry> _entries = const {};
+  static Map<String, String> _scopes = const {};
+
+  static void load(Map<String, dynamic>? map, Map<String, dynamic>? scopeMap) {
+    final entries = <String, _TaxEntry>{};
+    if (map != null) {
+      for (final entry in map.entries) {
+        final value = entry.value;
+        if (value is! Map) continue;
+        final main = value['t']?.toString().trim();
+        final sub = value['s'];
+        final names = value['n'] is List
+            ? (value['n'] as List)
+                  .map((e) => e?.toString().trim() ?? '')
+                  .where((e) => e.isNotEmpty)
+                  .toList()
+            : const <String>[];
+        entries[entry.key] = _TaxEntry(
+          main: main == null || main.isEmpty
+              ? (sub is String && sub.trim().isNotEmpty ? sub.trim() : null)
+              : main,
+          mainIsSub: (main == null || main.isEmpty) && sub != null,
+          names: names,
+        );
+      }
+    }
+    _entries = entries;
+    _scopes = <String, String>{
+      if (scopeMap != null)
+        for (final entry in scopeMap.entries)
+          if (entry.value != null) entry.key: entry.value.toString(),
+    };
+  }
+
+  static bool get isEmpty => _entries.isEmpty;
+
+  static String scopeToken(String value) => _scopes[value] ?? value;
+
+  static List<String> tokens(String value) => value
+      .split(RegExp(r'[|,，\s]+'))
+      .map((e) => e.trim())
+      .where((e) => e.isNotEmpty)
+      .toList();
+
+  /// `xb_uc_tax_has`：规则里是否出现词典中的令牌/标签。
+  static bool containsToken(String pattern) {
+    if (pattern.isEmpty || _entries.isEmpty) return false;
+    for (final group in pattern.split(RegExp(r'\||#|\r\n|\r|\n'))) {
+      for (final word in group.split(_spaceSplitter)) {
+        for (final part in word.split(RegExp(r'[/／]'))) {
+          if (_entries.containsKey(part.trim())) return true;
+        }
+      }
+    }
+    return false;
+  }
+
+  static bool _partHit(
+    String part,
+    List<String> tokens,
+    List<String> subTokens,
+    String text,
+  ) {
+    final key = part.trim();
+    if (key.isEmpty) return false;
+    final entry = _entries[key];
+    final needle = key.toLowerCase();
+    final haystack = text.toLowerCase();
+    if (entry == null) return haystack.contains(needle);
+    final hasTokens = tokens.isNotEmpty || subTokens.isNotEmpty;
+    final main = entry.main;
+    if (main != null) {
+      final bucket = entry.mainIsSub ? subTokens : tokens;
+      if (bucket.contains(main)) return true;
+      if (!hasTokens) {
+        for (final name in entry.names) {
+          if (haystack.contains(name.toLowerCase())) return true;
+        }
+      }
+      return false;
+    }
+    if (!hasTokens) {
+      for (final name in entry.names) {
+        if (haystack.contains(name.toLowerCase())) return true;
+      }
+    }
+    return false;
+  }
+
+  /// `xb_uc_tax_field_hit`：组内「且」、组间「或」，/ 分隔同义写法。
+  static bool fieldHit(
+    String pattern,
+    List<String> tokens,
+    List<String> subTokens,
+    String text,
+  ) {
+    for (final group in pattern.split(RegExp(r'\||#|\r\n|\r|\n'))) {
+      final words = group
+          .split(_spaceSplitter)
+          .map((e) => e.trim())
+          .where((e) => e.isNotEmpty)
+          .toList();
+      if (words.isEmpty) continue;
+      var all = true;
+      for (final word in words) {
+        var partOk = false;
+        for (final part in word.split(RegExp(r'[/／]'))) {
+          if (_partHit(part, tokens, subTokens, text)) {
+            partOk = true;
+            break;
+          }
+        }
+        if (!partOk) {
+          all = false;
+          break;
+        }
+      }
+      if (all) return true;
+    }
+    return false;
+  }
+}
+
+/// `xb_kwHit`：任一组的所有词都被 [text] 包含即命中（大小写不敏感）。
 bool kwHit(String pattern, String text) {
   if (pattern.isEmpty || text.isEmpty) return false;
-  for (final word in splitWords(pattern)) {
-    if (text.contains(word)) return true;
+  final haystack = text.toLowerCase();
+  for (final group in keywordGroups(pattern)) {
+    var all = true;
+    for (final word in group) {
+      if (!haystack.contains(word)) {
+        all = false;
+        break;
+      }
+    }
+    if (all) return true;
   }
   return false;
 }
 
-/// 按 `#` / `|` / `<br>` / 换行拆词，去空白、丢空词。结果按原文缓存。
+/// 按 `#` / `|` / `<br>` / 换行拆词（不拆空白），去空白、丢空词。
+/// 站点在 `fanwei`、楼主、`xb_global_words_flat` 这些地方用的就是这套。
 List<String> splitWords(String pattern) {
   if (pattern.isEmpty) return const <String>[];
   final cached = _wordCache[pattern];
@@ -76,10 +261,177 @@ List<String> splitWords(String pattern) {
   return words;
 }
 
-/// 已拆好的词表里任一词被 [text] 字面量包含（网站 `xb_rows_pass` 内联的 `hit`）。
-bool _wordsHit(List<String> words, String text) {
-  for (final word in words) {
-    if (text.contains(word)) return true;
+/// 精确匹配（网站 `xb_kwHitExact`，楼主维度用）。
+bool exactHit(String pattern, String value) {
+  if (pattern.isEmpty || value.isEmpty) return false;
+  for (final word in splitWords(pattern)) {
+    if (word == value) return true;
+  }
+  return false;
+}
+
+/// 关键词/屏蔽词组判定：true = 该组不通过（网站 `xb_checkMatchesLit`）。
+bool _fieldFails(String gjc, String pbc, String value) {
+  final keywords = gjc.trim();
+  final blocked = pbc.trim();
+  final keywordHit = keywords.isNotEmpty && kwHit(keywords, value);
+  final blockedHit = blocked.isNotEmpty && kwHit(blocked, value);
+  if (keywordHit && blockedHit) return true;
+  if (keywords.isNotEmpty && !keywordHit) return true;
+  if (blocked.isNotEmpty && blockedHit) return true;
+  return false;
+}
+
+/// 精确版 `xb_checkMatchesExact`（楼主）。
+bool _exactFieldFails(String gjc, String pbc, String value) {
+  final keywords = gjc.trim();
+  final blocked = pbc.trim();
+  final keywordHit = keywords.isNotEmpty && exactHit(keywords, value);
+  final blockedHit = blocked.isNotEmpty && exactHit(blocked, value);
+  if (keywordHit && blockedHit) return true;
+  if (keywords.isNotEmpty && !keywordHit) return true;
+  if (blocked.isNotEmpty && blockedHit) return true;
+  return false;
+}
+
+/// 标题作用域：`标题:xxx#内容:yyy`（20261104 起）。
+bool hasScopePrefix(String pattern) {
+  if (pattern.isEmpty) return false;
+  if (!pattern.contains('标题') && !pattern.contains('内容')) return false;
+  final prefix = RegExp(r'^(标题|内容)[:：]');
+  for (final part in pattern.split(_wordSplitter)) {
+    final trimmed = part.trim();
+    if (trimmed.isEmpty) continue;
+    if (prefix.hasMatch(trimmed)) return true;
+    for (final word in trimmed.split(_spaceSplitter)) {
+      if (prefix.hasMatch(word.trim())) return true;
+    }
+  }
+  return false;
+}
+
+class _ScopeWord {
+  final String scope; // title / content / both
+  final String word;
+  const _ScopeWord(this.scope, this.word);
+}
+
+List<List<_ScopeWord>> _scopeGroups(String pattern) {
+  final groups = <List<_ScopeWord>>[];
+  final groupPrefix = RegExp(r'^(标题|内容)[:：]\s*(.+)$');
+  final wordPrefix = RegExp(r'^(标题|内容)[:：]\s*(.+)$');
+  for (final part in pattern.split(_wordSplitter)) {
+    var text = part.trim();
+    if (text.isEmpty) continue;
+    var defaultScope = 'both';
+    final gm = groupPrefix.firstMatch(text);
+    if (gm != null) {
+      defaultScope = gm.group(1) == '标题' ? 'title' : 'content';
+      text = gm.group(2)!.trim();
+    }
+    if (text.isEmpty) continue;
+    final words = <_ScopeWord>[];
+    for (final raw in text.split(_spaceSplitter)) {
+      var word = raw.trim();
+      if (word.isEmpty) continue;
+      var scope = defaultScope;
+      final wm = wordPrefix.firstMatch(word);
+      if (wm != null) {
+        scope = wm.group(1) == '标题' ? 'title' : 'content';
+        word = wm.group(2)!.trim();
+      }
+      if (word.isNotEmpty) words.add(_ScopeWord(scope, word.toLowerCase()));
+    }
+    if (words.isNotEmpty) groups.add(words);
+  }
+  return groups;
+}
+
+bool _scopeGroupsHit(
+  List<List<_ScopeWord>> groups,
+  String title,
+  String content,
+) {
+  if (groups.isEmpty) return false;
+  final t = title.toLowerCase();
+  final c = content.toLowerCase();
+  final both = '$t\n$c';
+  for (final group in groups) {
+    if (group.isEmpty) continue;
+    var all = true;
+    for (final item in group) {
+      final haystack = switch (item.scope) {
+        'title' => t,
+        'content' => c,
+        _ => both,
+      };
+      if (!haystack.contains(item.word)) {
+        all = false;
+        break;
+      }
+    }
+    if (all) return true;
+  }
+  return false;
+}
+
+/// `xb_kw_scoped_fail`：split 模式下标题/内容分开比。
+bool _scopedTitleFails(String gjc, String pbc, String title, String content) {
+  final gjcGroups = _scopeGroups(gjc.trim());
+  final pbcGroups = _scopeGroups(pbc.trim());
+  final gh = _scopeGroupsHit(gjcGroups, title, content);
+  final ph = _scopeGroupsHit(pbcGroups, title, content);
+  if (gh && ph) return true;
+  if (gjcGroups.isNotEmpty && !gh) return true;
+  if (pbcGroups.isNotEmpty && ph) return true;
+  return false;
+}
+
+/// 标题字段判定（网站 `xb_row_title_fail`）。
+bool _titleFails(FilterRule row, String title, String content) {
+  if (row.isSplitTitle) {
+    return _scopedTitleFails(row.titleGjc, row.titlePbc, title, content);
+  }
+  return _fieldFails(row.titleGjc, row.titlePbc, '$title\n$content');
+}
+
+/// 平台分支的楼主维度：认证商家 / 媒体号（2026-12 网站新增）。
+const Set<String> _mediaAuthors = <String>{
+  '办公研习社',
+  '数码商品推荐',
+  '家居Live',
+  '免税情报局',
+};
+
+bool _platformAuthorFails(FilterRule row, FilterItem item) {
+  final author = item.author;
+  final renzheng = item.renzheng;
+  bool special(String word) {
+    if (word == '认证商家') return renzheng == '1';
+    if (word == '媒体号') return _mediaAuthors.contains(author);
+    return author.isNotEmpty && author == word;
+  }
+
+  for (final word in splitWords(row.authorPbc)) {
+    if (special(word)) return true;
+  }
+  final gjcWords = splitWords(row.authorGjc);
+  if (gjcWords.isNotEmpty) {
+    var hasWord = false;
+    for (final word in gjcWords) {
+      hasWord = true;
+      if (special(word)) return false;
+    }
+    if (hasWord) return true;
+  }
+  return false;
+}
+
+/// 楼主屏蔽词里的特殊词：认证商家（`data-renzheng=1`）。
+bool _authorPbcCertified(String pbc, String renzheng) {
+  if (renzheng != '1') return false;
+  for (final word in splitWords(pbc)) {
+    if (word == '认证商家') return true;
   }
   return false;
 }
@@ -187,6 +539,24 @@ class FilterItem {
   /// DOM `data-category_name`。
   final String categoryName;
 
+  /// `data-tags` / push `tags`：站点的内容分类令牌（平台行分类判定用）。
+  final String tags;
+
+  /// `data-cate-label` / push `cate_label`（回退 `catename_v2`）。
+  final String cateLabel;
+
+  /// `data-catename-v2` / push `catename_v2`。
+  final String catenameV2;
+
+  /// `data-cate` / push `cate`。
+  final String cate;
+
+  /// `data-subcate` / push `subcate`。
+  final String subcate;
+
+  /// `data-renzheng` / push `renzheng`：`1` = 认证商家。
+  final String renzheng;
+
   /// 分类 id：推送取 `cateid`，DOM 由 `figure.cgN` 推断。
   final int? cateId;
 
@@ -207,6 +577,12 @@ class FilterItem {
     this.brand = '',
     this.mallName = '',
     this.categoryName = '',
+    this.tags = '',
+    this.cateLabel = '',
+    this.catenameV2 = '',
+    this.cate = '',
+    this.subcate = '',
+    this.renzheng = '',
     this.cateId,
     this.authorRegistrationTime,
     this.isTop = false,
@@ -223,6 +599,12 @@ class FilterItem {
     brand: article.brand,
     mallName: article.mallName,
     categoryName: article.categoryName,
+    tags: article.tags,
+    cateLabel: article.cateLabel,
+    catenameV2: article.catenameV2,
+    cate: article.cate,
+    subcate: article.subcate,
+    renzheng: article.renzheng,
     cateId: article.cateId,
     authorRegistrationTime: article.authorRegistrationTime,
     isTop: article.isTop,
@@ -230,6 +612,22 @@ class FilterItem {
 
   /// 关注页/频道页里的「分类名」：`catename || category_name`。
   String get effectiveCategory => category.isNotEmpty ? category : categoryName;
+
+  /// 分类规则比对用的文本：平台条目（值得买/慢慢买）没有 `catename`，站点取
+  /// `tags` + 内容类目标签；普通条目取 `catename`（旧三段串）。
+  String get categoryText {
+    if (type == 'smzdm' || type == 'manmanmai') {
+      final parts = [
+        categoryName,
+        tags,
+        if (cateLabel.isNotEmpty) cateLabel else catenameV2,
+      ].where((part) => part.isNotEmpty);
+      final joined = parts.join('|');
+      if (joined.isNotEmpty) return joined;
+    }
+    if (categoryName.isNotEmpty) return categoryName;
+    return category;
+  }
 
   /// 补价格：`data-price` 为空时按 meta.php 的价格提取 IIFE 从标题取。
   ///
@@ -251,6 +649,12 @@ class FilterItem {
       brand: brand,
       mallName: mallName,
       categoryName: categoryName,
+      tags: tags,
+      cateLabel: cateLabel,
+      catenameV2: catenameV2,
+      cate: cate,
+      subcate: subcate,
+      renzheng: renzheng,
       cateId: cateId,
       authorRegistrationTime: authorRegistrationTime,
       isTop: isTop,
@@ -286,6 +690,9 @@ class FilterRule {
   /// 值得买行的商城名。
   final String mallName;
 
+  /// `title_scope`：`all`（默认，标题+内容一起）或 `split`（标题/内容分开）。
+  final String titleScope;
+
   final String minPrice;
   final String maxPrice;
 
@@ -304,6 +711,7 @@ class FilterRule {
     this.authorPbc = '',
     this.type = '',
     this.mallName = '',
+    this.titleScope = '',
     this.minPrice = '',
     this.maxPrice = '',
   });
@@ -329,6 +737,7 @@ class FilterRule {
       authorPbc: text('louzhu_pbc'),
       type: text('type'),
       mallName: text('mall_name'),
+      titleScope: text('title_scope'),
       minPrice: text('Miprice'),
       maxPrice: text('Mxprice'),
     );
@@ -363,6 +772,12 @@ class FilterRule {
   bool get hasPriceBound =>
       _asNumber(minPrice) != null || _asNumber(maxPrice) != null;
 
+  /// `xb_scope_mode(row)`：显式 split，或关键词里出现「标题:」「内容:」前缀。
+  bool get isSplitTitle =>
+      titleScope.trim() == 'split' ||
+      hasScopePrefix(titleGjc) ||
+      hasScopePrefix(titlePbc);
+
   /// 复制一份、只改启用状态（用户中心规则行列表就地翻转开关用）。
   FilterRule copyWithEnabled(bool value) => FilterRule(
     enabled: value,
@@ -379,6 +794,7 @@ class FilterRule {
     authorPbc: authorPbc,
     type: type,
     mallName: mallName,
+    titleScope: titleScope,
     minPrice: minPrice,
     maxPrice: maxPrice,
   );
@@ -555,7 +971,10 @@ class GlobalFilter {
   _GlobalGate? _gate(List<String> scopes) {
     if (status != 1) return null;
 
-    if (bankuai.isNotEmpty && !bankuai.any(scopes.contains)) return null;
+    final mappedScopes = scopes.map(XbTaxonomy.scopeToken).toList();
+    if (bankuai.isNotEmpty && !bankuai.any(mappedScopes.contains)) {
+      return null;
+    }
 
     final hasRows = rows.isNotEmpty;
     final applicable = <FilterRule>[];
@@ -577,7 +996,10 @@ class GlobalFilter {
     // 网站用的是 `Number(louzhuregtime)`，可以是小数（如 "30.5"）。
     final regDays = _asNumber(authorRegDays);
 
-    if (!hasRows && keywords == null && inScopeWords == null && regDays == null) {
+    if (!hasRows &&
+        keywords == null &&
+        inScopeWords == null &&
+        regDays == null) {
       return null;
     }
     return _GlobalGate(
@@ -631,16 +1053,57 @@ class GlobalFilter {
   }
 }
 
+/// 分类字段判定：规则里出现词表标签时按分类令牌/标签匹配，否则按文本包含。
+bool _categoryRuleFails(String gjc, String pbc, FilterItem item, String text) {
+  final keywords = gjc.trim();
+  final blocked = pbc.trim();
+  if (keywords.isEmpty && blocked.isEmpty) return false;
+  final tokens = XbTaxonomy.tokens(item.cate);
+  final subTokens = XbTaxonomy.tokens(item.subcate);
+  if (XbTaxonomy.containsToken(keywords) || XbTaxonomy.containsToken(blocked)) {
+    final gjcHit =
+        keywords.isEmpty ||
+        XbTaxonomy.fieldHit(keywords, tokens, subTokens, text);
+    final pbcHit =
+        blocked.isNotEmpty &&
+        XbTaxonomy.fieldHit(blocked, tokens, subTokens, text);
+    return !gjcHit || pbcHit;
+  }
+  return _fieldFails(keywords, blocked, text);
+}
+
+/// 分类屏蔽词是否命中（`xb_rows_pass` 的全局否决）。
+bool _categoryPbcHits(String pbc, FilterItem item, String text) {
+  final blocked = pbc.trim();
+  if (blocked.isEmpty) return false;
+  if (XbTaxonomy.containsToken(blocked)) {
+    return XbTaxonomy.fieldHit(
+      blocked,
+      XbTaxonomy.tokens(item.cate),
+      XbTaxonomy.tokens(item.subcate),
+      text,
+    );
+  }
+  return kwHit(blocked, text);
+}
+
 /// `xb_row_pass`：一行规则对一条条目的判定。
 ///
 /// 六组字段全空且无价格约束 → 直通；否则价格区间（只约束有价条目）、标题
 /// （`title + "\n" + content`）、分类、楼主三组各自判定。两个引擎
 /// （全局筛选行、`xb_rows_pass` 的正向行）共用这一份判定。
-bool filterRowPass(FilterRule row, FilterItem item) {
+bool filterRowPass(
+  FilterRule row,
+  FilterItem item, {
+  String? mall,
+  String? categoryText,
+}) {
   final titleGjc = row.titleGjc.trim();
   final titlePbc = row.titlePbc.trim();
   final categoryGjc = row.categoryGjc.trim();
   final categoryPbc = row.categoryPbc.trim();
+  final mallGjc = row.mallGjc.trim();
+  final mallPbc = row.mallPbc.trim();
   final authorGjc = row.authorGjc.trim();
   final authorPbc = row.authorPbc.trim();
 
@@ -652,13 +1115,15 @@ bool filterRowPass(FilterRule row, FilterItem item) {
       titlePbc.isEmpty &&
       categoryGjc.isEmpty &&
       categoryPbc.isEmpty &&
+      mallGjc.isEmpty &&
+      mallPbc.isEmpty &&
       authorGjc.isEmpty &&
       authorPbc.isEmpty;
   if (fieldsEmpty && minPrice == null && maxPrice == null) return true;
 
   if (minPrice != null || maxPrice != null) {
     final price = _asNumber(item.price);
-    // 无价条目放行（频道线报/首页非商品条目大量无价；值得买的空价也走这条）。
+    // 无价条目放行（频道线报/首页非商品条目大量无价）。
     if (price != null &&
         ((minPrice != null && price < minPrice) ||
             (maxPrice != null && price > maxPrice))) {
@@ -666,16 +1131,53 @@ bool filterRowPass(FilterRule row, FilterItem item) {
     }
   }
 
-  if (_fieldFails(titleGjc, titlePbc, '${item.title}\n${item.content}')) {
-    return false;
+  if (_titleFails(row, item.title, item.content)) return false;
+
+  if (categoryGjc.isNotEmpty || categoryPbc.isNotEmpty) {
+    final text = categoryText ?? item.categoryText;
+    if (text.isEmpty) return false;
+    if (_categoryRuleFails(categoryGjc, categoryPbc, item, text)) return false;
   }
-  if (_fieldFails(categoryGjc, categoryPbc, item.category)) return false;
+
+  if (mallGjc.isNotEmpty || mallPbc.isNotEmpty) {
+    final m =
+        (mall ??
+                (item.mallName.isNotEmpty
+                    ? item.mallName
+                    : (item.platforms.isNotEmpty
+                          ? item.platforms
+                          : _trailingSegment(item.effectiveCategory))))
+            .trim();
+    if (m.isEmpty) return false;
+    if (_fieldFails(mallGjc, mallPbc, m)) return false;
+  }
+
+  if (_authorPbcCertified(authorPbc, item.renzheng)) return false;
   if (authorGjc.isNotEmpty || authorPbc.isNotEmpty) {
-    if (item.author.isEmpty || _fieldFails(authorGjc, authorPbc, item.author)) {
-      return false;
-    }
+    if (item.author.isEmpty) return false;
+    final pbcForExact = splitWords(
+      authorPbc,
+    ).where((word) => word != '认证商家').join('|');
+    if (_exactFieldFails(authorGjc, pbcForExact, item.author)) return false;
   }
   return true;
+}
+
+/// 一条规则是否「空行」（网站 `xb_global_row_is_empty` / `xb_rows_pass` 的
+/// `isEmptyRow`，`fanwei` 也算条件）。
+bool _ruleIsEmpty(FilterRule row) {
+  if (row.titleGjc.trim().isNotEmpty ||
+      row.titlePbc.trim().isNotEmpty ||
+      row.categoryGjc.trim().isNotEmpty ||
+      row.categoryPbc.trim().isNotEmpty ||
+      row.mallGjc.trim().isNotEmpty ||
+      row.mallPbc.trim().isNotEmpty ||
+      row.authorGjc.trim().isNotEmpty ||
+      row.authorPbc.trim().isNotEmpty ||
+      row.scope.trim().isNotEmpty) {
+    return false;
+  }
+  return !row.hasPriceBound;
 }
 
 /// `xb_rows_pass`：一组规则行对一条条目的判定（首页推送守卫 `xb_json_guard`
@@ -688,8 +1190,15 @@ bool filterRowPass(FilterRule row, FilterItem item) {
 bool pageRowsPass(List<FilterRule> rows, FilterItem item) {
   if (rows.isEmpty) return false;
 
+  final realRows = rows.where((row) => !_ruleIsEmpty(row)).toList();
+  if (realRows.isEmpty) return true;
+
   final text = '${item.title}\n${item.content}';
-  final applicable = rows
+  final mall = item.mallName.isNotEmpty
+      ? item.mallName
+      : _trailingSegment(item.effectiveCategory);
+
+  final applicable = realRows
       .where((row) => row.scopeHitsCatename(item.category))
       .toList();
   if (applicable.isEmpty) return false;
@@ -697,23 +1206,63 @@ bool pageRowsPass(List<FilterRule> rows, FilterItem item) {
   var hasInclude = false;
   var includePassed = false;
   for (final row in applicable) {
-    if (splitWords(row.titlePbc.trim()).isNotEmpty &&
+    final minPrice = _asNumber(row.minPrice);
+    final maxPrice = _asNumber(row.maxPrice);
+
+    if (row.isSplitTitle) {
+      if (_scopedTitleFails('', row.titlePbc, item.title, item.content)) {
+        return false;
+      }
+    } else if (splitWords(row.titlePbc.trim()).isNotEmpty &&
         text != '\n' &&
-        _wordsHit(splitWords(row.titlePbc.trim()), text)) {
+        kwHit(row.titlePbc.trim(), text)) {
       return false;
     }
-    if (item.category.isNotEmpty &&
-        _wordsHit(splitWords(row.categoryPbc.trim()), item.category)) {
+    if (_categoryPbcHits(row.categoryPbc, item, item.category)) {
       return false;
     }
+    if (mall.isNotEmpty && kwHit(row.mallPbc.trim(), mall)) {
+      return false;
+    }
+    if (_authorPbcCertified(row.authorPbc, item.renzheng)) return false;
     if (item.author.isNotEmpty &&
-        _wordsHit(splitWords(row.authorPbc.trim()), item.author)) {
+        exactHit(
+          splitWords(row.authorPbc).where((word) => word != '认证商家').join('|'),
+          item.author,
+        )) {
       return false;
     }
 
-    if (!row.hasIncludeCondition) continue;
+    final price = _asNumber(item.price);
+    if (price != null &&
+        ((minPrice != null && price < minPrice) ||
+            (maxPrice != null && price > maxPrice))) {
+      return false;
+    }
+
+    final hasPositive =
+        row.titleGjc.trim().isNotEmpty ||
+        row.categoryGjc.trim().isNotEmpty ||
+        row.mallGjc.trim().isNotEmpty ||
+        row.authorGjc.trim().isNotEmpty ||
+        minPrice != null ||
+        maxPrice != null ||
+        row.scope.trim().isNotEmpty;
+    if (!hasPositive) continue;
     hasInclude = true;
-    if (!includePassed && filterRowPass(row, item)) includePassed = true;
+    final pureScope =
+        row.scope.trim().isNotEmpty &&
+        row.titleGjc.trim().isEmpty &&
+        row.categoryGjc.trim().isEmpty &&
+        row.mallGjc.trim().isEmpty &&
+        row.authorGjc.trim().isEmpty &&
+        minPrice == null &&
+        maxPrice == null;
+    if (pureScope) includePassed = true;
+    if (!includePassed &&
+        filterRowPass(row, item, mall: mall, categoryText: item.category)) {
+      includePassed = true;
+    }
   }
   if (hasInclude && !includePassed) return false;
   return true;
@@ -808,7 +1357,7 @@ class PageFilterRules {
         if (_channelRowPass(row, item, channel)) return true;
         continue;
       }
-      if (item.type != 'smzdm') continue;
+      if (item.type != 'smzdm' && item.type != 'manmanmai') continue;
       if (_zdmRowPass(row, item)) return true;
     }
     return false;
@@ -817,6 +1366,9 @@ class PageFilterRules {
   /// 关注页分支：价格 → 标题 → 分类 → 商城 → 楼主。
   bool _guanzhuRowPass(FilterRule row, FilterItem item) {
     final category = item.effectiveCategory;
+    final categoryText = item.cateLabel.isEmpty
+        ? category
+        : (category.isEmpty ? item.cateLabel : '$category|${item.cateLabel}');
     final mall = item.platforms.isNotEmpty
         ? item.platforms
         : _trailingSegment(category);
@@ -837,18 +1389,24 @@ class PageFilterRules {
     if (allEmpty) return true;
 
     if (minPrice != null || maxPrice != null) {
+      // 网站关注页分支只约束「有价的条目」：无价/非数字价格不拦。
       final price = _asNumber(item.price);
-      if (price == null) return false; // 行带价格约束时无价条目该行不通过
-      if (minPrice != null && price < minPrice) return false;
-      if (maxPrice != null && price > maxPrice) return false;
+      if (price != null) {
+        if (minPrice != null && price < minPrice) return false;
+        if (maxPrice != null && price > maxPrice) return false;
+      }
     }
 
-    if (item.title.isNotEmpty &&
-        _fieldFails(row.titleGjc, row.titlePbc, item.title)) {
+    if (item.title.isNotEmpty && _titleFails(row, item.title, item.content)) {
       return false;
     }
-    if (category.isNotEmpty &&
-        _fieldFails(row.categoryGjc, row.categoryPbc, category)) {
+    if (categoryText.isNotEmpty &&
+        _categoryRuleFails(
+          row.categoryGjc,
+          row.categoryPbc,
+          item,
+          categoryText,
+        )) {
       return false;
     }
     if (mall.isEmpty) {
@@ -856,10 +1414,14 @@ class PageFilterRules {
     } else if (_fieldFails(row.mallGjc, row.mallPbc, mall)) {
       return false;
     }
+    if (_authorPbcCertified(row.authorPbc, item.renzheng)) return false;
     if (item.author.isEmpty) {
       if (row.authorGjc.trim().isNotEmpty) return false;
-    } else if (_fieldFails(row.authorGjc, row.authorPbc, item.author)) {
-      return false;
+    } else {
+      final pbc = splitWords(
+        row.authorPbc,
+      ).where((word) => word != '认证商家').join('|');
+      if (_exactFieldFails(row.authorGjc, pbc, item.author)) return false;
     }
     return true;
   }
@@ -867,6 +1429,11 @@ class PageFilterRules {
   /// 频道页分支（微博线报/好单线报）：分类取 catename 中段、商城取尾段。
   bool _channelRowPass(FilterRule row, FilterItem item, String channel) {
     final segments = _channelSplit(item.effectiveCategory, channel);
+    final categoryText = item.cateLabel.isEmpty
+        ? segments.category
+        : (segments.category.isEmpty
+              ? item.cateLabel
+              : '${segments.category}|${item.cateLabel}');
 
     final minPrice = _looseNumber(row.minPrice);
     final maxPrice = _looseNumber(row.maxPrice);
@@ -880,42 +1447,46 @@ class PageFilterRules {
     }
 
     if (item.title.isNotEmpty || item.content.isNotEmpty) {
-      if (_fieldFails(row.titleGjc, row.titlePbc, '${item.title}\n${item.content}')) {
-        return false;
-      }
+      if (_titleFails(row, item.title, item.content)) return false;
     }
-    if (segments.category.isNotEmpty &&
-        _fieldFails(row.categoryGjc, row.categoryPbc, segments.category)) {
+    if (categoryText.isNotEmpty &&
+        _categoryRuleFails(
+          row.categoryGjc,
+          row.categoryPbc,
+          item,
+          categoryText,
+        )) {
       return false;
     }
     if (segments.mall.isNotEmpty &&
         _fieldFails(row.mallGjc, row.mallPbc, segments.mall)) {
       return false;
     }
+    if (_authorPbcCertified(row.authorPbc, item.renzheng)) return false;
     if (row.authorGjc.trim().isNotEmpty || row.authorPbc.trim().isNotEmpty) {
+      final pbc = splitWords(
+        row.authorPbc,
+      ).where((word) => word != '认证商家').join('|');
       if (item.author.isEmpty ||
-          _fieldFails(row.authorGjc, row.authorPbc, item.author)) {
+          _exactFieldFails(row.authorGjc, pbc, item.author)) {
         return false;
       }
     }
     return true;
   }
 
-  /// 值得买分支。
+  /// 平台分支（值得买 `smzdm` / 慢慢买 `manmanmai`）。
   bool _zdmRowPass(FilterRule row, FilterItem item) {
-    // 注意参数方向：网站就是 `xb_kwHit(item.mall_name, group.mall_name)`——
-    // 拿**条目**的商城名拆词，去看**规则**里的商城名是否包含其中一个词。与直觉相反
-    // （看起来是网站写反了），但线上行为如此，照搬以免筛选结果与网站不一致。
+    // 2026-12 网站修正了商城名的实参方向：`xb_kwHit(规则.mall_name, 条目.mall_name)`。
     if (row.mallName.isNotEmpty &&
         item.mallName.isNotEmpty &&
-        !kwHit(item.mallName, row.mallName)) {
+        !kwHit(row.mallName, item.mallName)) {
       return false;
     }
 
     final minPrice = _asNumber(row.minPrice);
     final maxPrice = _asNumber(row.maxPrice);
-    // 网站这条分支只对"有价的条目"校验区间：`group.price === ""` 时两个条件都
-    // 不成立，无价条目照常放行（注释里说的"无价排除"并没有落到代码上）。
+    // 网站这条分支只对"有价的条目"校验区间：无价条目照常放行。
     if (minPrice != null || maxPrice != null) {
       final price = _asNumber(item.price);
       if (price != null) {
@@ -924,15 +1495,42 @@ class PageFilterRules {
       }
     }
 
-    if (item.title.isNotEmpty || item.content.isNotEmpty) {
-      if (_fieldFails(row.titleGjc, row.titlePbc, '${item.title}\n${item.content}')) {
-        return false;
-      }
+    // 平台行的分类文本 = 站点标签 + 内容类目标签。
+    final categoryText = [
+      item.tags,
+      item.cateLabel.isNotEmpty ? item.cateLabel : item.catenameV2,
+    ].where((part) => part.isNotEmpty).join('|');
+
+    // 商品类目命中标题屏蔽词时直接否决；命中标题关键词时视为标题已通过。
+    final catName = item.categoryName;
+    var titlePassedByCategory = false;
+    if (catName.isNotEmpty) {
+      if (kwHit(row.titlePbc, catName)) return false;
+      titlePassedByCategory =
+          row.titleGjc.isNotEmpty && kwHit(row.titleGjc, catName);
     }
-    if (item.categoryName.isNotEmpty &&
-        _fieldFails(row.categoryGjc, row.categoryPbc, item.categoryName)) {
+
+    if (!titlePassedByCategory &&
+        (item.title.isNotEmpty || item.content.isNotEmpty) &&
+        _titleFails(row, item.title, item.content)) {
       return false;
     }
+
+    if (categoryText.isNotEmpty &&
+        _categoryRuleFails(
+          row.categoryGjc,
+          row.categoryPbc,
+          item,
+          categoryText,
+        )) {
+      return false;
+    }
+    if (item.mallName.isNotEmpty &&
+        _fieldFails(row.mallGjc, row.mallPbc, item.mallName)) {
+      return false;
+    }
+
+    if (_platformAuthorFails(row, item)) return false;
     return true;
   }
 }
@@ -954,11 +1552,15 @@ class ChannelGuard {
   /// 尾段（平台）必须**等值**命中的名字；空 = 不限。
   final List<String> platformNames;
 
+  /// 2026-12 新增：`catPrefix`（如「好单线报-」），优先于按 channel 推导的前缀。
+  final String catPrefix;
+
   const ChannelGuard({
     this.channel = '',
     this.cateId,
     this.cateName = '',
     this.platformNames = const [],
+    this.catPrefix = '',
   });
 
   /// 解析 `window.xb_channel_guard={...}`（合法 JSON，取值都是引号串/数组）。
@@ -976,6 +1578,7 @@ class ChannelGuard {
       cateId: _asNumber(decoded['cateId']?.toString() ?? '')?.toInt(),
       cateName: decoded['cateName']?.toString() ?? '',
       platformNames: _stringList(decoded['platformNames']),
+      catPrefix: decoded['catPrefix']?.toString() ?? '',
     );
   }
 }
@@ -983,7 +1586,11 @@ class ChannelGuard {
 /// 频道守卫判定：true = 放行。对应网站 worker 里的 `if (window.xb_channel_guard)`。
 bool channelGuardPass(ChannelGuard guard, FilterItem item) {
   if (guard.cateId != null && item.cateId != guard.cateId) return false;
-  final segments = _channelSplit(item.category, guard.channel);
+  final segments = _channelSplit(
+    item.category,
+    guard.channel,
+    catPrefix: guard.catPrefix,
+  );
   if (guard.cateName.isNotEmpty &&
       !segments.category.contains(guard.cateName)) {
     return false;
@@ -1097,8 +1704,10 @@ List<String> categoryScopes(String pageTitle) {
 bool _scopeMatches(String scopeField, List<String> scopes) {
   final trimmed = scopeField.trim();
   if (trimmed.isEmpty) return true; // 空 = 全板块
-  for (final word in splitWords(trimmed)) {
-    for (final token in scopes) {
+  final mappedTokens = scopes.map(XbTaxonomy.scopeToken).toList();
+  for (final rawWord in splitWords(trimmed)) {
+    final word = XbTaxonomy.scopeToken(rawWord);
+    for (final token in mappedTokens) {
       if (word == token) return true;
       if (!token.startsWith('分类页:')) continue;
       final pageName = token.substring(4);
@@ -1110,18 +1719,6 @@ bool _scopeMatches(String scopeField, List<String> scopes) {
       }
     }
   }
-  return false;
-}
-
-/// 字段组判定：true = 该组不通过（关键词未命中，或屏蔽词命中）。
-bool _fieldFails(String gjc, String pbc, String value) {
-  final keywords = gjc.trim();
-  final blocked = pbc.trim();
-  final keywordHit = keywords.isNotEmpty && kwHit(keywords, value);
-  final blockedHit = blocked.isNotEmpty && kwHit(blocked, value);
-  if (keywordHit && blockedHit) return true;
-  if (keywords.isNotEmpty && !keywordHit) return true;
-  if (blocked.isNotEmpty && blockedHit) return true;
   return false;
 }
 
@@ -1141,20 +1738,21 @@ String _channelOf(FilterItem item) {
 }
 
 /// `xbh_channel_split`：「微博线报-标签-平台」→ 中段标签 + 尾段平台。
-({String category, String mall}) _channelSplit(String catename, String channel) {
-  final prefix = channel == 'weibo'
-      ? '微博线报-'
-      : (channel == 'haodan' ? '好单线报-' : '');
+({String category, String mall}) _channelSplit(
+  String catename,
+  String channel, {
+  String catPrefix = '',
+}) {
+  final prefix = catPrefix.isNotEmpty
+      ? catPrefix
+      : (channel == 'weibo' ? '微博线报-' : (channel == 'haodan' ? '好单线报-' : ''));
   if (prefix.isEmpty || !catename.startsWith(prefix)) {
     return (category: '', mall: '');
   }
   final rest = catename.substring(prefix.length);
   final index = rest.lastIndexOf('-');
   if (index < 0) return (category: rest, mall: '');
-  return (
-    category: rest.substring(0, index),
-    mall: rest.substring(index + 1),
-  );
+  return (category: rest.substring(0, index), mall: rest.substring(index + 1));
 }
 
 /// `xb_config` 解析：先按严格 JSON 试（服务端下发的两种形态都是合法 JSON），
@@ -1202,7 +1800,8 @@ List<FilterRule> _ruleList(Object? source) {
   if (source is! List) return const <FilterRule>[];
   final rules = <FilterRule>[];
   for (final entry in source) {
-    if (entry is Map) rules.add(FilterRule.fromJson(Map<String, dynamic>.from(entry)));
+    if (entry is Map)
+      rules.add(FilterRule.fromJson(Map<String, dynamic>.from(entry)));
   }
   return rules;
 }

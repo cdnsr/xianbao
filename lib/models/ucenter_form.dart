@@ -108,6 +108,23 @@ class UcenterForm {
           data[field.name] = field.value;
       }
     }
+    // 2026-12 新增的联动隐藏域（网站用 JS 同步，App 原生渲染要自己补）：
+    // - `uf_scope`（all/split）→ 隐藏域 `xb_title_scope`
+    // - `uf_src`（site/zdm/mmb…）→ 隐藏域 `source`
+    // 不同步的话，用户在 App 里切了「标题/内容分开筛」或内容来源，服务端读到的
+    // 仍是弹窗打开时的旧值，保存等于没改。
+    final scope = data['uf_scope']?.toString();
+    if (scope != null &&
+        scope.isNotEmpty &&
+        fields.any((field) => field.name == 'xb_title_scope')) {
+      data['xb_title_scope'] = scope;
+    }
+    final source = data['uf_src']?.toString();
+    if (source != null &&
+        source.isNotEmpty &&
+        fields.any((field) => field.name == 'source')) {
+      data['source'] = source;
+    }
     return data;
   }
 
@@ -314,9 +331,7 @@ UcenterFormField? _fieldFromElement(dom.Element element, String rawLabel) {
     var selected = '';
     for (final option in element.querySelectorAll('option')) {
       final value = option.attributes['value'] ?? option.text.trim();
-      options.add(
-        UcenterFormOption(value: value, label: option.text.trim()),
-      );
+      options.add(UcenterFormOption(value: value, label: option.text.trim()));
       if (option.attributes.containsKey('selected')) selected = value;
     }
     return UcenterFormField(
@@ -427,9 +442,11 @@ Map<String, String> readValues(String html, Iterable<String> names) {
     if (element.localName == 'textarea') {
       values[name] = element.text.trim();
     } else if (element.localName == 'select') {
-      final selected = element.querySelector('option[selected]') ??
+      final selected =
+          element.querySelector('option[selected]') ??
           element.querySelector('option');
-      values[name] = selected?.attributes['value'] ?? selected?.text.trim() ?? '';
+      values[name] =
+          selected?.attributes['value'] ?? selected?.text.trim() ?? '';
     } else if (type == 'checkbox') {
       values[name] = element.attributes.containsKey('checked') ? '1' : '';
     } else if (type == 'radio') {

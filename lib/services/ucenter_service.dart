@@ -214,6 +214,12 @@ class UcenterFilterTarget {
     null,
   );
 
+  /// 慢慢买监控词：独立端点，无 channel（2026-12 网站新增）。
+  static const UcenterFilterTarget manmanmai = UcenterFilterTarget(
+    'manmanmaifilter_fun.php',
+    null,
+  );
+
   /// 请求参数：`channel` 只在需要时带上。
   Map<String, dynamic> params({
     required String act,
@@ -349,6 +355,13 @@ class UcenterService {
     var token = await _client.fetchCsrfToken();
     token ??= await _client.fetchCsrfTokenFromShell();
     if (token == null || token.isEmpty) {
+      // 失效的 PHPSESSID 会让 csrf.php 拿不到可用令牌（甚至回 code 100），
+      // 丢掉它让服务端重建会话后再试一次。
+      await _client.dropPhpSessionCookie();
+      token = await _client.fetchCsrfToken();
+      token ??= await _client.fetchCsrfTokenFromShell();
+    }
+    if (token == null || token.isEmpty) {
       // 拿不到通常是掉登录（`csrf.php` 回 code 100），缓存也要清掉，
       // 让下次登录后的第一次调用重新取。
       _csrf = null;
@@ -371,6 +384,9 @@ class UcenterService {
     final token = await _ensureCsrf();
     var result = UcenterResult.fromText(await send(token));
     if (retryOnAuthFailure && (result.needLogin || result.csrfExpired)) {
+      // csrf.php 对「已失效但仍被带上的 PHPSESSID」会发一个永远验不过的令牌；
+      // 先把这个会话 cookie 丢掉再换令牌，否则重试也只是同样的「网页已过期」。
+      if (result.csrfExpired) await _client.dropPhpSessionCookie();
       final fresh = await _ensureCsrf(forceRefresh: true);
       result = UcenterResult.fromText(await send(fresh));
     }
@@ -458,9 +474,7 @@ class UcenterService {
       }
     }
     if (result.raw.isEmpty) return UcenterHome.empty;
-    throw Exception(
-      result.message.isEmpty ? '用户中心数据加载失败' : result.message,
-    );
+    throw Exception(result.message.isEmpty ? '用户中心数据加载失败' : result.message);
   }
 
   /// 头像 / 昵称 / 等级标识 / 会员状态。
@@ -542,10 +556,10 @@ class UcenterService {
 
   /// 取消收藏。
   Future<({bool ok, String message})> deleteCollect(String collectId) async {
-    final result = await _postJson('Get.php', data: {
-      'act': 'CollDel',
-      'id': collectId,
-    });
+    final result = await _postJson(
+      'Get.php',
+      data: {'act': 'CollDel', 'id': collectId},
+    );
     final message = result.message.isEmpty
         ? (result.ok ? '已取消收藏' : '取消收藏失败')
         : result.message;
@@ -604,7 +618,9 @@ class UcenterService {
   // -------------------------------------------------------------- 规则行
 
   /// 一个筛选页的规则行（我的关注三个位、各筛选频道）。
-  Future<List<UcenterRuleRow>> fetchFilterRows(UcenterFilterTarget target) async {
+  Future<List<UcenterRuleRow>> fetchFilterRows(
+    UcenterFilterTarget target,
+  ) async {
     final token = await _ensureCsrf();
     final body = await _client.postUcenterJson(
       target.endpoint,
@@ -673,9 +689,7 @@ class UcenterService {
     }
     if (html.isEmpty) {
       if (result.needLogin) throw Exception(kUcenterSessionExpiredMessage);
-      throw Exception(
-        result.message.isEmpty ? '无法打开编辑表单' : result.message,
-      );
+      throw Exception(result.message.isEmpty ? '无法打开编辑表单' : result.message);
     }
     final form = UcenterForm.parse(html);
     // 服务端片段里的令牌是随页面下发的，保存时以当前会话令牌为准。
@@ -692,10 +706,7 @@ class UcenterService {
     required Map<String, dynamic> fields,
   }) => _postJson(
     target.endpoint,
-    data: {
-      ...fields,
-      if (target.channel != null) 'channel': target.channel!,
-    },
+    data: {...fields, if (target.channel != null) 'channel': target.channel!},
   );
 
   /// 整表单式筛选页的保存（排行榜单筛选）。
@@ -708,10 +719,7 @@ class UcenterService {
     required Map<String, dynamic> fields,
   }) => _postJson(
     target.endpoint,
-    data: {
-      ...fields,
-      if (target.channel != null) 'channel': target.channel!,
-    },
+    data: {...fields, if (target.channel != null) 'channel': target.channel!},
   );
 
   /// 取某个整表单式筛选页的当前表单（字段与当前值都在视图片段里）。
@@ -775,9 +783,7 @@ class UcenterService {
     required Iterable<String> names,
   }) async {
     final meta = await fetchSettingsMeta();
-    return {
-      for (final name in names) name: meta[name]?.toString() ?? '',
-    };
+    return {for (final name in names) name: meta[name]?.toString() ?? ''};
   }
 
   /// 保存设置页（`shezhi_fun.php?type=<filter>`）。
@@ -867,28 +873,21 @@ class UcenterService {
       data: {'act': 'bangemail_isemail', 'email': email},
     );
     if (!check.ok) return check;
-    final send = await _postJson(
-      'Get.php',
-      data: {'act': 'bangemail_pstcode'},
-    );
+    final send = await _postJson('Get.php', data: {'act': 'bangemail_pstcode'});
     return _acceptResend(send);
   }
 
   /// 绑定邮箱第二步：提交验证码。
-  Future<UcenterResult> confirmBindEmail(String code) =>
-      _postJson('Get.php', data: {'act': 'bangemail_vfcode', 'emailvfcode': code});
+  Future<UcenterResult> confirmBindEmail(String code) => _postJson(
+    'Get.php',
+    data: {'act': 'bangemail_vfcode', 'emailvfcode': code},
+  );
 
   /// 解绑邮箱第一步：校验并发送验证码（`Jieemail_isemail` → `Jieemail_pstcode`）。
   Future<UcenterResult> requestUnbindEmail() async {
-    final check = await _postJson(
-      'Get.php',
-      data: {'act': 'Jieemail_isemail'},
-    );
+    final check = await _postJson('Get.php', data: {'act': 'Jieemail_isemail'});
     if (!check.ok) return check;
-    final send = await _postJson(
-      'Get.php',
-      data: {'act': 'Jieemail_pstcode'},
-    );
+    final send = await _postJson('Get.php', data: {'act': 'Jieemail_pstcode'});
     return _acceptResend(send);
   }
 
@@ -899,11 +898,7 @@ class UcenterService {
   /// `4044` = 验证码刚发过、还在冷却期，服务端视为已发送，不当失败。
   UcenterResult _acceptResend(UcenterResult result) {
     if (result.code == 4044) {
-      return UcenterResult(
-        code: 0,
-        message: result.message,
-        raw: result.raw,
-      );
+      return UcenterResult(code: 0, message: result.message, raw: result.raw);
     }
     return result;
   }
@@ -921,11 +916,7 @@ class UcenterService {
   /// 旧版是 `views/Liushuilist.php` 的服务端表格，2026-11-25 改版后片段移除，
   /// 改用同一套 `List.php` 接口；字段取自网站新版 `Liushuilist` 页的映射。
   Future<List<UcenterFragmentTable>> fetchSpendTables({int limit = 50}) async {
-    final liushui = await fetchTable(
-      act: 'LiuShuiList',
-      page: 1,
-      limit: limit,
-    );
+    final liushui = await fetchTable(act: 'LiuShuiList', page: 1, limit: limit);
     final chong = await fetchTable(act: 'ChongList', page: 1, limit: limit);
     if (liushui.needLogin || chong.needLogin) {
       throw Exception(kUcenterSessionExpiredMessage);

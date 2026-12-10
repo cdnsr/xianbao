@@ -66,6 +66,12 @@ class MetaFilterConfig {
 
   /// 解析一份 meta.php 响应。
   factory MetaFilterConfig.fromScript(String script) {
+    // 2026-12：分类词表与范围别名随 meta 下发，筛选时要用（与网站 window 全局
+    // 变量同口径）。先装载，再解析规则。
+    XbTaxonomy.load(
+      _decodeJsonMap(script, 'window.xb_uc_tax_map'),
+      _decodeJsonMap(script, 'window.xb_uc_tax_scope_map'),
+    );
     return MetaFilterConfig(
       global: GlobalFilter.fromMetaScript(script),
       feFilter: _decodeJsonAssignment(script, 'window.xb_global_fe_filter'),
@@ -74,8 +80,10 @@ class MetaFilterConfig {
       usesJsonGuard: script.contains('xb_json_guard(xindata)'),
       pushScopes: _parseJsonFilterScopes(script),
       listUsesConfigRules: script.contains('xb_liebiaoshaixuan(xb_config)'),
-      // 定义体是 `window.xb_rows_pass=function(rows, …`，只有内联块才带 `(rows,` 调用。
-      listUsesGuardRows: script.contains('window.xb_rows_pass(rows,'),
+      // `window.xb_rows_pass(rows,` 现在也出现在首页的 JSON 守卫 helper
+      // （`xb_global_rowpass_json`）里，只看这个字符串会把「首页主列表」误判成
+      // 要走 DOM 版规则。真正的内联 DOM 块一定先 querySelectorAll 主列表。
+      listUsesGuardRows: _hasInlineRowsPassBlock(script),
       extractPriceFromTitle: script.contains('setAttribute("data-price",'),
     );
   }
@@ -123,6 +131,15 @@ class MetaFilterConfig {
   }
 }
 
+/// meta 里是否内联了「按 `xb_rows_pass` 过滤主列表」的 DOM 块。
+///
+/// 2026-12 起首页 meta 也会带 `window.xb_rows_pass(rows, …)`（JSON 守卫 helper），
+/// 只看调用字符串会误判。DOM 块必须先取 `#mainbox .new-post .article-list`。
+bool _hasInlineRowsPassBlock(String script) {
+  if (!script.contains('window.xb_rows_pass(rows,')) return false;
+  return script.contains('#mainbox .new-post .article-list');
+}
+
 /// 取出页面里 meta.php 的 `<script src>`（相对路径 + query），找不到 → null。
 ///
 /// App 想跟浏览器看到同一份筛选配置，就必须请求同一个地址：同一个首页，带不带
@@ -135,6 +152,20 @@ String? metaScriptPath(String html) {
   final raw = match?.group(1);
   if (raw == null || raw.isEmpty) return null;
   return raw.replaceAll('&amp;', '&');
+}
+
+/// 读 `name=<json 对象>`（类型放宽版，供分类词表用）。
+Map<String, dynamic>? _decodeJsonMap(String script, String name) {
+  final raw = _rawLiteral(script, name);
+  if (raw == null) return null;
+  Object? decoded;
+  try {
+    decoded = jsonDecode(raw);
+  } on FormatException {
+    return null;
+  }
+  if (decoded is! Map) return null;
+  return Map<String, dynamic>.from(decoded);
 }
 
 /// 读 `name=<json 对象>`；不是合法对象 → null。
@@ -206,7 +237,9 @@ String? _rawLiteral(String script, String name) {
 }
 
 int _balancedEnd(String source, int start, String close) {
-  var depth = 0;
+  // 注意：JSON 里对象和数组会互相嵌套（分类词表的 `"n":[...]` 就是），
+  // 只数一种括号会让前半段的对象永远等不到收尾，_decodeJsonMap 直接返回 null。
+  final stack = <String>[];
   String? quote;
   var escaped = false;
   for (var index = start; index < source.length; index++) {
@@ -227,11 +260,15 @@ int _balancedEnd(String source, int start, String close) {
       quote = char;
       continue;
     }
-    if (char == '[' || char == '{') {
-      depth++;
-    } else if (char == close) {
-      depth--;
-      if (depth == 0) return index;
+    if (char == '{') {
+      stack.add('}');
+    } else if (char == '[') {
+      stack.add(']');
+    } else if (char == '}' || char == ']') {
+      if (stack.isEmpty) return -1;
+      if (stack.last != char) return -1;
+      stack.removeLast();
+      if (stack.isEmpty) return index;
     }
   }
   return -1;

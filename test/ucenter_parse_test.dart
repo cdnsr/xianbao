@@ -130,7 +130,8 @@ const String _commentPageJson = r'''
 ''';
 
 /// 会话失效（网站用 1001）。
-const String _needLoginJson = r'''{"code":1001,"msg":"请先登录","href":"/login.html"}''';
+const String _needLoginJson =
+    r'''{"code":1001,"msg":"请先登录","href":"/login.html"}''';
 
 /// 会话失效（2026-11 起线上实测：插件接口统一回 100）。
 const String _needLoginCode100Json =
@@ -150,7 +151,6 @@ const String _liushuiFragment = r'''
   </div>
 </div>
 ''';
-
 
 /// 排行榜单筛选（`views/bangdanfilter.php`）：整表单页面，标签里带说明 span。
 const String _bangdanFormFragment = r"""
@@ -282,6 +282,23 @@ void main() {
       expect(uncheckedData['fanwei'], '分类页');
     });
 
+    test('2026-12 联动隐藏域：uf_scope/uf_src 同步到 xb_title_scope/source', () {
+      const html =
+          '<form>'
+          '<input type="radio" name="uf_scope" value="all" checked>'
+          '<input type="radio" name="uf_scope" value="split">'
+          '<input type="hidden" name="xb_title_scope" value="all">'
+          '<input type="radio" name="uf_src" value="site" checked>'
+          '<input type="radio" name="uf_src" value="zdm">'
+          '<input type="hidden" name="source" value="site">'
+          '</form>';
+      final data = UcenterForm.parse(
+        html,
+      ).withValues({'uf_scope': 'split', 'uf_src': 'zdm'}).toFormData();
+      expect(data['xb_title_scope'], 'split');
+      expect(data['source'], 'zdm');
+    });
+
     test('单选组归并成一个带选项的字段', () {
       final form = UcenterForm.parse(_settingsFragment);
       final radio = form.fields.firstWhere(
@@ -356,10 +373,7 @@ void main() {
       expect(page.rows.length, 2);
       expect(page.rows.first.cell('Centenr'), '这个链接打不开');
       expect(page.rows.first.cell('Satus'), '已通过');
-      expect(
-        page.rows.first.articleUrl,
-        '/haodan/6614199.html',
-      );
+      expect(page.rows.first.articleUrl, '/haodan/6614199.html');
       expect(page.rows.first.actionId, '88121');
       expect(page.rows.last.actionId, '88122');
     });
@@ -401,7 +415,6 @@ void main() {
     });
   });
 
-
   group('UcenterFilterTarget（各筛选页的接口位置）', () {
     test('常规频道带 channel，值得买是独立端点且不带 channel', () {
       final shouye = UcenterFilterTarget.shouye.params(act: 'list');
@@ -411,6 +424,11 @@ void main() {
       final zhidemai = UcenterFilterTarget.zhidemai.params(act: 'list');
       expect(zhidemai.containsKey('channel'), isFalse);
       expect(UcenterFilterTarget.zhidemai.endpoint, 'zhidemaifilter_fun.php');
+
+      // 2026-12 网站新增慢慢买监控词，同样是独立端点且不带 channel。
+      final manmanmai = UcenterFilterTarget.manmanmai.params(act: 'list');
+      expect(manmanmai.containsKey('channel'), isFalse);
+      expect(UcenterFilterTarget.manmanmai.endpoint, 'manmanmaifilter_fun.php');
 
       // 带 id / 分页时也照常拼参数。
       final withId = UcenterFilterTarget.haodan.params(
@@ -447,7 +465,10 @@ void main() {
       expect(data['act'], 'edit_save');
       expect(data['channel'], 'bangdan');
       expect(data['Status'], '1');
-      expect(form.withValues({'Status': ''}).toFormData().containsKey('Status'), isFalse);
+      expect(
+        form.withValues({'Status': ''}).toFormData().containsKey('Status'),
+        isFalse,
+      );
     });
   });
 
@@ -491,9 +512,7 @@ void main() {
     });
 
     test('成功回包不带任何过期标记', () {
-      final result = UcenterResult.fromText(
-        '{"code":0,"msg":"收藏成功","size":1}',
-      );
+      final result = UcenterResult.fromText('{"code":0,"msg":"收藏成功","size":1}');
       expect(result.ok, isTrue);
       expect(result.needLogin, isFalse);
       expect(result.csrfExpired, isFalse);

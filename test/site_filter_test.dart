@@ -139,13 +139,20 @@ void main() {
       expect(kwHit('线报活动|赚客吧', '这条来自好单线报'), isFalse);
     });
 
-    test('大小写敏感，且词内符号按普通字符处理', () {
-      // 网站改成字面量匹配后保留了旧的"大小写敏感"行为。
-      expect(kwHit('ABC', 'abc'), isFalse);
-      expect(kwHit('abc', 'abc'), isTrue);
+    test('大小写不敏感，且词内符号按普通字符处理', () {
+      // 2026-11 起网站 `xb_kwHit` 两边都 toLowerCase。
+      expect(kwHit('ABC', 'abc'), isTrue);
+      expect(kwHit('abc', 'ABC'), isTrue);
       // 正则年代 `3.5` 会匹配 `3x5`，现在不会。
       expect(kwHit('3.5元', '3x5元'), isFalse);
       expect(kwHit('3.5元', '只要3.5元'), isTrue);
+    });
+
+    test('组内空格 = 同时含（组间仍是或）', () {
+      expect(kwHit('Mac mini', '苹果 Mac mini M4'), isTrue);
+      expect(kwHit('Mac mini', '苹果 MacBook'), isFalse);
+      expect(kwHit('Mac mini#iPhone', 'iPhone 16'), isTrue);
+      expect(kwHit('Mac mini#iPhone', 'MacBook'), isFalse);
     });
 
     test('空词丢弃，不会造成空串恒命中', () {
@@ -247,11 +254,7 @@ void main() {
     test('价格区间两条路径都校验（20261001 起网站不再有不对称）', () {
       final filter = GlobalFilter.fromMetaScript(_globalMeta);
       final scopes = categoryScopes('赚客吧-线报酷');
-      const expensive = FilterItem(
-        title: '商品',
-        category: '赚客吧',
-        price: '888',
-      );
+      const expensive = FilterItem(title: '商品', category: '赚客吧', price: '888');
       // 第二行（分类页:赚客吧，Mxprice=100）超价 → 列表与推送都拦。
       expect(filter.keepsListItem(expensive, scopes), isFalse);
       expect(filter.keepsPushItem(expensive, scopes), isFalse);
@@ -368,12 +371,7 @@ void main() {
       ]) {
         expect(page.keeps(FilterItem(category: name)), isTrue, reason: name);
       }
-      for (final name in <String>[
-        '好单线报-服饰-京东',
-        '值得买',
-        '爱Q生活网',
-        '酷安',
-      ]) {
+      for (final name in <String>['好单线报-服饰-京东', '值得买', '爱Q生活网', '酷安']) {
         expect(page.keeps(FilterItem(category: name)), isFalse, reason: name);
       }
     });
@@ -409,20 +407,32 @@ void main() {
       expect(page.keeps(zdm), isTrue);
     });
 
-    test('值得买商城名沿用网站的实参方向（拿条目名拆词查规则名）', () {
-      // 网站写的是 `xb_kwHit(item.mall_name, group.mall_name)`：先用**条目**的商城名
-      // 拆词，再看**规则**里的商城名是否包含其中某个词。方向与直觉相反（看着像网站
-      // 写反了），但线上就是这个结果，照搬。
+    test('值得买商城名按 2026-12 修正后的方向匹配（规则名 × 条目名）', () {
+      // 2026-12 网站改回直觉方向：`xb_kwHit(group.mall_name, item.mall_name)`。
       final page = PageFilterRules.fromCategoryMetaScript(
         r'''window.xb_page_flag='index';window.xb_config={"r":{"Status":1,"mall_name":"京东自营|天猫精选"}};''',
       );
       FilterItem zdm(String mall) =>
           FilterItem(type: 'smzdm', title: '某商品', mallName: mall);
-      expect(page.keeps(zdm('京东')), isTrue);
+      expect(page.keeps(zdm('京东')), isFalse);
       expect(page.keeps(zdm('天猫精选')), isTrue);
-      // 条目名比规则名更具体 → 用它拆出来的词在规则名里找不到 → 该行不通过。
-      expect(page.keeps(zdm('京东自营旗舰店')), isFalse);
+      expect(page.keeps(zdm('京东自营旗舰店')), isTrue);
       expect(page.keeps(zdm('拼多多')), isFalse);
+    });
+
+    test('慢慢买条目走平台分支，不再被整页清空', () {
+      final page = PageFilterRules.fromCategoryMetaScript(
+        r'''window.xb_page_flag='index';window.xb_config={"r":{"Status":1,"Mxprice":"1000000"}};xb_liebiaoshaixuan(xb_config);''',
+      );
+      const mmb = FilterItem(
+        type: 'manmanmai',
+        title: '小米 路由器 标准配置 554.83元',
+        price: '554.83',
+        mallName: '天猫旗舰店',
+        tags: '数码',
+        cateLabel: '电脑数码 / 网络设备',
+      );
+      expect(page.keeps(mmb), isTrue);
     });
 
     test('跳到裸变量的快捷筛选行，不把配置当规则', () {
@@ -432,10 +442,7 @@ void main() {
     });
 
     test('对象形式与数组形式都能解析', () {
-      expect(
-        PageFilterRules.fromCategoryMetaScript(_weiboMeta).rows.length,
-        1,
-      );
+      expect(PageFilterRules.fromCategoryMetaScript(_weiboMeta).rows.length, 1);
       expect(
         PageFilterRules.fromCategoryMetaScript(_guanzhuMeta).rows.length,
         1,
@@ -453,7 +460,9 @@ void main() {
 
   group('GuanzhuRecall（召回守卫）', () {
     test('无召回条件 → 放行', () {
-      final recall = PageFilterRules.fromCategoryMetaScript(_guanzhuMeta).recall;
+      final recall = PageFilterRules.fromCategoryMetaScript(
+        _guanzhuMeta,
+      ).recall;
       expect(recall.passes(const FilterItem(title: '任何东西')), isTrue);
     });
 
@@ -464,9 +473,7 @@ void main() {
       expect(recall.keywords, contains('赚客吧'));
       // 命中的是正文里的关键词。
       expect(
-        recall.passes(
-          const FilterItem(title: '无标题', content: '转自小嘀咕的一条线报'),
-        ),
+        recall.passes(const FilterItem(title: '无标题', content: '转自小嘀咕的一条线报')),
         isTrue,
       );
       expect(recall.passes(const FilterItem(title: '完全无关的内容')), isFalse);
@@ -611,6 +618,16 @@ void main() {
       expect(meta.extractPriceFromTitle, isFalse);
     });
 
+    test('JSON 守卫 helper 里的 xb_rows_pass 调用不算内联 DOM 块', () {
+      // 2026-12 起首页 meta 的 `xb_global_rowpass_json` 也会调用
+      // `window.xb_rows_pass(rows, …)`；它只服务推送，不是主列表 DOM 块。
+      const script =
+          r'''window.xb_config=[{"Status":1,"category_pbc":"好单线报"}];window.xb_global_rowpass_json=function(row,it){return window.xb_rows_pass(rows,title,content,catename,louzhu,price,renzheng,mall);};''';
+      final meta = MetaFilterConfig.fromScript(script);
+      expect(meta.listUsesGuardRows, isFalse);
+      expect(meta.listUsesConfigRules, isFalse);
+    });
+
     test('去掉 zdmserver 的首页：主列表改由内联 DOM 块筛，价格从标题补', () {
       final meta = MetaFilterConfig.fromScript(_indexMetaNoZdmServer);
       expect(meta.listUsesGuardRows, isTrue);
@@ -667,9 +684,7 @@ void main() {
     test('规则行的屏蔽词命中标题 → 该条推送不插', () {
       final meta = MetaFilterConfig.fromScript(_indexMeta);
       expect(
-        meta.keepsPush(
-          const FilterItem(title: '好单线报 今日好单汇总', category: '酷安'),
-        ),
+        meta.keepsPush(const FilterItem(title: '好单线报 今日好单汇总', category: '酷安')),
         isFalse,
       );
       // title_pbc 只看标题+正文：分类名里带「好单线报」不触发（网站这次把词下发在
@@ -871,6 +886,42 @@ void main() {
         withExtraction.keepsListItem(
           const FilterItem(title: '某商品 30元'),
           kHomeScopes,
+        ),
+        isTrue,
+      );
+    });
+  });
+
+  group('2026-12 分类词表（xb_uc_tax_map / scope map）', () {
+    const taxonomyMeta =
+        r'''window.xb_uc_tax_map={"食品饮料":{"t":"spyl","n":["食品饮料","食品"]},"spyl":{"t":"spyl","n":["食品饮料","食品"]},"数码":{"t":"dnshuma","n":["数码"]}};window.xb_uc_tax_scope_map={"分类页:食品":"分类页:食品饮料"};window.xb_global_filter={"status":1,"bankuai":[],"louzhuregtime":"","rows":[{"fanwei":"分类页:食品","category_gjc":"食品饮料","Miprice":"","Mxprice":""}],"legacy":{"kw":0,"keywords":[],"fanwei":[]}};''';
+
+    test('分类关键词写词表标签时按 cate/subcate 令牌匹配', () {
+      final meta = MetaFilterConfig.fromScript(taxonomyMeta);
+      const food = FilterItem(
+        category: '微博线报-果蔬-淘宝',
+        title: '贝贝南瓜5斤',
+        cate: 'spyl',
+        subcate: 'spyl_shuiguo',
+        cateLabel: '食品饮料 / 果蔬',
+      );
+      const digital = FilterItem(
+        category: '微博线报-数码-京东',
+        title: '耳机',
+        cate: 'dnshuma',
+        subcate: 'dnshuma_erji',
+        cateLabel: '电脑数码 / 耳机',
+      );
+      expect(meta.keepsListItem(food, categoryScopes('食品-线报酷')), isTrue);
+      expect(meta.keepsListItem(digital, categoryScopes('食品-线报酷')), isFalse);
+    });
+
+    test('范围别名：规则写「分类页:食品」也能命中「分类页:食品饮料」', () {
+      final meta = MetaFilterConfig.fromScript(taxonomyMeta);
+      expect(
+        meta.global.keepsListItem(
+          const FilterItem(category: '微博线报-果蔬-淘宝', cate: 'spyl'),
+          const ['主列表', '分类页', '分类页:食品饮料'],
         ),
         isTrue,
       );

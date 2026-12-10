@@ -37,6 +37,26 @@ class ArticleListItem {
   /// `data-category_name` (值得买条目的分类路径)。
   final String categoryName;
 
+  /// `data-tags` / push `tags`: the site's content taxonomy key(s).
+  /// Platform feeds (值得买/慢慢买) match category rules against these tokens.
+  final String tags;
+
+  /// `data-cate-label` / push `cate_label` (fallback `catename_v2`):
+  /// e.g. `食品饮料 / 水产海鲜`, the readable taxonomy path.
+  final String cateLabel;
+
+  /// `data-catename-v2` / push `catename_v2`: the new taxonomy path.
+  final String catenameV2;
+
+  /// `data-cate` / push `cate`: top-level taxonomy token (e.g. `spyl`).
+  final String cate;
+
+  /// `data-subcate` / push `subcate`: second-level taxonomy token.
+  final String subcate;
+
+  /// `data-renzheng` / push `renzheng`: `1` for verified shops (认证商家).
+  final String renzheng;
+
   /// Category id: push feeds carry `cateid`, list markup encodes it in the
   /// figure class (`cg30`). Used by the site's channel rules (10 weibo/30 haodan).
   final int? cateId;
@@ -61,11 +81,30 @@ class ArticleListItem {
     this.brand = '',
     this.mallName = '',
     this.categoryName = '',
+    this.tags = '',
+    this.cateLabel = '',
+    this.catenameV2 = '',
+    this.cate = '',
+    this.subcate = '',
+    this.renzheng = '',
     this.cateId,
     this.isTop = false,
   });
 
   String get path => url;
+
+  /// 值得买/慢慢买条目的链接直接指向外站（smzdm / cu.manmanbuy.com），
+  /// 站点没有对应的文章详情页；这类条目应交给系统浏览器打开。
+  bool get isExternal {
+    final parsed = Uri.tryParse(url);
+    if (parsed == null || !parsed.hasScheme) return false;
+    return parsed.host != 'new.xianbao.fun' &&
+        !parsed.host.endsWith('.xianbao.fun') &&
+        parsed.host != 'new.ixbk.net' &&
+        !parsed.host.endsWith('.ixbk.net') &&
+        parsed.host != 'new.ixbk.fun' &&
+        !parsed.host.endsWith('.ixbk.fun');
+  }
 
   /// Bundled asset for [figureClass], or null when the site has no icon for
   /// this category (a few of its own image URLs are 404 upstream).
@@ -102,7 +141,7 @@ class ArticleListItem {
   static const Set<String> _figureAssets = {
     '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13',
     '14', '16', '17', '18', '19', '20', '22', '23', '24', '25', '27', '28',
-    '30', '31', '10-jd', '10-other', '10-pdd', '10-tb', '10-tb_jd',
+    '30', '31', '32', '10-jd', '10-other', '10-pdd', '10-tb', '10-tb_jd',
     '10-tuan', 'wx',
   };
 
@@ -123,6 +162,12 @@ class ArticleListItem {
     'brand': brand,
     'mallName': mallName,
     'categoryName': categoryName,
+    'tags': tags,
+    'cateLabel': cateLabel,
+    'catenameV2': catenameV2,
+    'cate': cate,
+    'subcate': subcate,
+    'renzheng': renzheng,
     'cateId': cateId,
     'isTop': isTop,
   };
@@ -145,6 +190,12 @@ class ArticleListItem {
       brand: json['brand'] as String? ?? '',
       mallName: json['mallName'] as String? ?? '',
       categoryName: json['categoryName'] as String? ?? '',
+      tags: json['tags'] as String? ?? '',
+      cateLabel: json['cateLabel'] as String? ?? '',
+      catenameV2: json['catenameV2'] as String? ?? '',
+      cate: json['cate'] as String? ?? '',
+      subcate: json['subcate'] as String? ?? '',
+      renzheng: json['renzheng'] as String? ?? '',
       cateId: (json['cateId'] as num?)?.toInt(),
       isTop: json['isTop'] as bool? ?? false,
     );
@@ -159,25 +210,69 @@ class ArticleListItem {
     int? fallbackCateId,
   }) {
     final cateId = _asInt(json['cateid']) ?? fallbackCateId;
+    // 2026-12-03：推送的 `catename` 升级成「频道-顶层-商城」，站点自己的筛选
+    // 一律回退到 `catename_legacy`（旧三段串）以保持旧规则零回归。App 照抄。
+    final legacy = _asText(json['catename_legacy']);
+    final catename = _asText(json['catename']);
+    final category = legacy.isNotEmpty ? legacy : catename;
+    final cateLabel = _asText(json['cate_label']);
+    final catenameV2 = _asText(json['catename_v2']);
+    final (date, shortTime) = _pushTime(json);
     return ArticleListItem(
-      url: json['url'] as String? ?? '',
-      title: json['title'] as String? ?? '',
-      category: json['catename'] as String? ?? '',
-      summary: json['content'] as String? ?? '',
+      url: json['url']?.toString() ?? '',
+      title: json['title']?.toString() ?? '',
+      category: category,
+      summary: json['content']?.toString() ?? '',
       commentCount: _asInt(json['comments']) ?? 0,
-      date: json['datetime'] as String? ?? '',
-      time: '${json['datetime'] ?? ''} ${json['shorttime'] ?? ''}',
-      author: json['louzhu'] as String? ?? '',
+      date: date,
+      time: shortTime.isEmpty ? date : '$date $shortTime',
+      author: json['louzhu']?.toString() ?? '',
       authorRegistrationTime: json['louzhuregtime'],
       figureClass: cateId == null ? '' : 'cg$cateId',
       price: json['price']?.toString() ?? '',
-      platforms: json['platforms']?.toString() ?? '',
-      type: json['type']?.toString() ?? '',
-      brand: json['brand']?.toString() ?? '',
-      mallName: json['mall_name']?.toString() ?? '',
-      categoryName: json['category_name']?.toString() ?? '',
+      platforms: _asText(json['platforms']),
+      type: _asText(json['type']),
+      brand: _asText(json['brand']),
+      mallName: _asText(json['mall_name']),
+      categoryName: _asText(json['category_name']),
+      tags: _asText(json['tags']),
+      cateLabel: cateLabel.isNotEmpty ? cateLabel : catenameV2,
+      catenameV2: catenameV2,
+      cate: _asText(json['cate']),
+      subcate: _asText(json['subcate']),
+      renzheng: _asText(json['renzheng']),
       cateId: cateId,
     );
+  }
+
+  /// 平台推送（值得买/慢慢买）没有 `datetime`/`shorttime`，只有秒级 `posttime`；
+  /// 网站前台就是用 `new Date(posttime * 1000)` 现算的，这里同样补出来。
+  static (String, String) _pushTime(Map<String, dynamic> json) {
+    var date = _asText(json['datetime']);
+    var shortTime = _asText(json['shorttime']);
+    if (date.isNotEmpty && shortTime.isNotEmpty) return (date, shortTime);
+    final seconds = _asInt(json['posttime']) ?? _asInt(json['shijianchuo']);
+    if (seconds == null || seconds <= 0) return (date, shortTime);
+    final dt = DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
+    String two(int v) => v.toString().padLeft(2, '0');
+    if (date.isEmpty) {
+      date = '${dt.year}-${two(dt.month)}-${two(dt.day)}';
+    }
+    if (shortTime.isEmpty) {
+      shortTime = '${two(dt.hour)}:${two(dt.minute)}';
+    }
+    return (date, shortTime);
+  }
+
+  static String _asText(Object? value) {
+    if (value == null) return '';
+    if (value is List) {
+      return value
+          .map((e) => e?.toString().trim() ?? '')
+          .where((e) => e.isNotEmpty)
+          .join('|');
+    }
+    return value.toString().trim();
   }
 
   /// push.json is inconsistent about number types - `cateid` arrives as a
@@ -224,6 +319,12 @@ class ArticleListItem {
           brand: a.attributes['data-brand'] ?? '',
           mallName: a.attributes['data-mall_name'] ?? '',
           categoryName: a.attributes['data-category_name'] ?? '',
+          tags: a.attributes['data-tags'] ?? '',
+          cateLabel: a.attributes['data-cate-label'] ?? '',
+          catenameV2: a.attributes['data-catename-v2'] ?? '',
+          cate: a.attributes['data-cate'] ?? '',
+          subcate: a.attributes['data-subcate'] ?? '',
+          renzheng: a.attributes['data-renzheng'] ?? '',
           cateId: _cateIdFromFigure(figureClass),
           isTop: li.classes.contains('top'),
         ),
@@ -275,8 +376,20 @@ class ArticleListItem {
   static int parsePageCountFromDocument(dom.Document document) {
     final pagebar = document.querySelector('.pagebar');
     if (pagebar == null) return 1;
+    // 2026-12 改版：总页数从 `<label>共 N 页</label>` 的文本挪到了
+    // `<span title="共 N 页">回车跳页</span>` 的 title 属性里，只看文本会退回
+    // 「可见页码最大值」（5），导致无限滚动只加载 5 页就停。
+    for (final el in pagebar.querySelectorAll('[title]')) {
+      final title = el.attributes['title'] ?? '';
+      final titleMatch = RegExp(r'共\s*(\d+)\s*页').firstMatch(title);
+      if (titleMatch != null) {
+        return int.tryParse(titleMatch.group(1)!) ?? 1;
+      }
+    }
     final text = pagebar.text;
-    final match = RegExp(r'(\d+)\s*页').firstMatch(text);
+    final match =
+        RegExp(r'共\s*(\d+)\s*页').firstMatch(text) ??
+        RegExp(r'(\d+)\s*页').firstMatch(text);
     if (match != null) {
       return int.tryParse(match.group(1)!) ?? 1;
     }
@@ -337,8 +450,16 @@ class ArticleDetail {
     final datetime = timeEl?.attributes['title'] ?? '';
     final contentHtml =
         article?.querySelector('.article-content')?.innerHtml ?? '';
-    final commentCountEl = article?.querySelector('span.comment');
-    final commentCount = int.tryParse(commentCountEl?.text.trim() ?? '0') ?? 0;
+    // 2026-12 改版：`span.comment` → `span.cmt`（「抓取评论 13」）。
+    final commentCountEl =
+        article?.querySelector('span.comment') ??
+        article?.querySelector('span.cmt');
+    final commentCount =
+        int.tryParse(
+          RegExp(r'(\d+)').firstMatch(commentCountEl?.text ?? '')?.group(1) ??
+              '',
+        ) ??
+        0;
 
     int? articleId;
     final button = document.querySelector('#article-button');
@@ -355,7 +476,9 @@ class ArticleDetail {
     }
     if (articleId == null) {
       final pathMatch = RegExp(
-        r'data-artid=["''](\d+)["'']',
+        r'data-artid=["'
+        '](\d+)["'
+        ']',
       ).firstMatch(html);
       if (pathMatch != null) {
         articleId = int.tryParse(pathMatch.group(1)!);

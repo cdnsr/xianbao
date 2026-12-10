@@ -112,6 +112,28 @@ class HttpClient {
     await cookieJar.deleteAll();
   }
 
+  /// 丢掉 PHP 会话 cookie。
+  ///
+  /// `PHPSESSID` 过期/失效但仍在 cookie jar 里时，`csrf.php` 会为这个失效会话
+  /// 发一个「只在内存里存在」的令牌：每次请求都拿得到新令牌，但写接口一律回
+  /// 「网页已过期」。清掉它，让服务端重新建会话，令牌才真正可用。
+  Future<void> dropPhpSessionCookie() async {
+    final uri = Uri.parse(baseUrl);
+    try {
+      final cookies = await cookieJar.loadForRequest(uri);
+      final keep = cookies
+          .where((cookie) => cookie.name != 'PHPSESSID')
+          .toList();
+      if (keep.length == cookies.length) return;
+      // cookie_jar 只能按 URI 整组删除，没有按名字删的接口：先留下要保留的
+      // 登录 cookie，删掉整组后再写回去。
+      await cookieJar.delete(uri);
+      if (keep.isNotEmpty) await cookieJar.saveFromResponse(uri, keep);
+    } catch (_) {
+      // 没有这个 cookie / jar 实现不支持删除时忽略。
+    }
+  }
+
   /// Decode response bytes to UTF-8 string.
   ///
   /// Requests ask for `ResponseType.bytes` so the body reaches us exactly as
@@ -354,7 +376,11 @@ class HttpClient {
     Map<String, dynamic>? query,
     required Map<String, dynamic> data,
   }) {
-    return postForm('$_ucenterJsonBase$file', data: data, queryParameters: query);
+    return postForm(
+      '$_ucenterJsonBase$file',
+      data: data,
+      queryParameters: query,
+    );
   }
 
   /// POST a plugin-level controller that is not under `json/`
@@ -514,10 +540,7 @@ class HttpClient {
   Future<String> refetchArticle(int articleId) {
     return getText(
       '/plus/api/update.php',
-      queryParameters: {
-        'act': 'shoudong',
-        'wzid': articleId.toString(),
-      },
+      queryParameters: {'act': 'shoudong', 'wzid': articleId.toString()},
     );
   }
 

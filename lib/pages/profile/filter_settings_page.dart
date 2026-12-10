@@ -65,6 +65,11 @@ class FilterSettingsPage extends StatelessWidget {
       description: '值得买条目的监控词（独立接口）',
       target: UcenterFilterTarget.zhidemai,
     ),
+    _ChannelEntry.rows(
+      title: '慢慢买监控词',
+      description: '慢慢买条目的监控词（独立接口）',
+      target: UcenterFilterTarget.manmanmai,
+    ),
     _ChannelEntry.form(
       title: '排行榜单筛选',
       description: '排行榜与热帖的筛选条件',
@@ -148,15 +153,8 @@ class FilterSettingsPage extends StatelessWidget {
       context,
       MaterialPageRoute(
         builder: (_) => target != null
-            ? RuleRowsPage(
-                target: target,
-                title: entry.title,
-                hint: _hint,
-              )
-            : UcenterViewPage(
-                route: entry.route!,
-                title: entry.title,
-              ),
+            ? RuleRowsPage(target: target, title: entry.title, hint: _hint)
+            : UcenterViewPage(route: entry.route!, title: entry.title),
       ),
     );
   }

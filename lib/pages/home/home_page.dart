@@ -8,6 +8,7 @@ import '../../services/app_state.dart';
 import '../../services/home_cache_service.dart';
 import '../../services/theme_controller.dart';
 import '../../utils/error_message.dart';
+import '../../utils/external_link.dart';
 import '../../widgets/article_list_tile.dart';
 import '../../widgets/load_error_view.dart';
 import '../../widgets/about_dialog.dart';
@@ -696,6 +697,10 @@ class _HomePageState extends State<HomePage> {
               article: article,
               showDivider: index != displayItems.length - 1,
               onTap: () {
+                if (article.isExternal) {
+                  openExternalUrl(article.url);
+                  return;
+                }
                 Navigator.push(
                   context,
                   MaterialPageRoute(

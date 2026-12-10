@@ -609,3 +609,62 @@ Flutter 侧实现：`lib/services/ucenter_service.dart`（接口）、`lib/model
    刷新令牌重试即可；掉登录回 `code: 100`（早期是 1001）。
 7. **密码加密**：前端使用 MD5 加密密码后传输。
 8. **搜索结果分页**：搜索结果页的 pagebar 中分页 URL 格式需实际验证。
+
+---
+
+## 六、2026-12 改版适配（v1.5.18）
+
+网站 2026-12-03～12-10 又改了几处，App 已按现行线上行为对齐：
+
+### 1. 列表页
+
+- **总页数换了位置**：`<label>共 N 页</label>` 的文本挪到
+  `<span title="共 2026 页">回车跳页</span>` 的 `title` 属性。只读文本会退回
+  「可见页码的最大值」（5），无限滚动会在第 5 页停住。见
+  `lib/models/article.dart` 的 `parsePageCountFromDocument()`。
+- **条目新增字段**：`data-catename-v2`、`data-cate-label`、`data-cate`、
+  `data-subcate`、`data-tags`、`data-renzheng`、`data-mall_name`、
+  `data-category_name`。`data-catename` 仍是旧三段串（平台条目可能没有）。
+- **慢慢买** `/category-manmanmai/` 的条目是 `data-type="manmanmai"`，链接直接
+  指向 `cu.manmanbuy.com`（不是站内文章），App 现在用系统浏览器打开外站条目。
+
+### 2. 推送 JSON
+
+- `catename` 升级成「频道-顶层-商城」，旧三段串在 `catename_legacy`；
+  站点自己的分类/范围/频道判定一律取 legacy（没有才回退 catename）。
+- 新增 `cate_label`、`catename_v2`、`cate`、`subcate`、`tags`、`renzheng`。
+- 平台推送（`push_19.json` 值得买 / `push_32.json` 慢慢买）没有
+  `datetime`/`shorttime`，只有秒级 `posttime`；App 按 `new Date(posttime*1000)`
+  现算日期时间。
+
+### 3. 筛选引擎
+
+- **关键词拆词**：先按 `#` / `|` / `<br>` / 换行分组，组内按空白拆词；
+  组内「且」、组间「或」，大小写不敏感（2026-11 起）。
+- **标题作用域**：规则行 `title_scope`（`all`/`split`）与「标题:」「内容:」
+  前缀，标题/内容分开比。
+- **商城维度**：`mall_gjc`/`mall_pbc` 在主列表与推送两条路径都生效。
+- **认证商家**：`louzhu_pbc` 里的「认证商家」对应条目 `data-renzheng=1`。
+- **内容词表**：`window.xb_uc_tax_map`（标签 ↔ `cate`/`subcate` 令牌）与
+  `window.xb_uc_tax_scope_map`（`分类页:食品` → `分类页:食品饮料`）随 meta 下发，
+  分类规则和范围 token 都按它归一。
+- **平台分支**：`smzdm` 与 `manmanmai` 共用平台判定；商城名方向按 2026-12 修正后
+  的 `xb_kwHit(规则.mall_name, 条目.mall_name)`。
+- **误导信号**：首页 meta 的 JSON 守卫 helper（`xb_global_rowpass_json`）现在也会
+  出现 `window.xb_rows_pass(rows, …)`；判断「主列表是否内联 DOM 块」必须同时看
+  `#mainbox .new-post .article-list`，否则会把首页主列表误按页面规则再筛一遍。
+- **频道守卫**：`xb_channel_guard` 新增 `catPrefix`，优先于按 `channel` 推导的前缀。
+
+### 4. 用户中心
+
+- 网站新增「慢慢买监控词」：独立端点
+  `POST json/manmanmaifilter_fun.php`（act 同上，不带 `channel`），App 筛选设置已加。
+- 规则编辑表单新增联动隐藏域：`uf_scope`（all/split）→ `xb_title_scope`，
+  `uf_src`（site/zdm/mmb…）→ `source`；原生渲染时必须同步，否则保存的是旧值。
+- **CSRF 自愈**：cookie jar 里残留失效的 `PHPSESSID` 时，`csrf.php` 会发一个永远
+  验不过的令牌（写接口一直回「网页已过期」）。App 现在遇到 `csrf_expired` 会先
+  丢掉 `PHPSESSID`、重建会话，再换令牌重试一次。
+
+### 5. 分类图标
+
+- 新增 `assets/cateicon/32.png`（慢慢买），`figureAssetFor` 已收录 `cg32`。

@@ -1,7 +1,8 @@
-﻿import 'package:flutter/material.dart';
+import 'package:flutter/material.dart';
 import '../../models/article.dart';
 import '../../services/api_service.dart';
 import '../../utils/error_message.dart';
+import '../../utils/external_link.dart';
 import '../../widgets/load_error_view.dart';
 import '../../widgets/article_list_tile.dart';
 import '../article/article_detail_page.dart';
@@ -89,9 +90,7 @@ class _SearchPageState extends State<SearchPage> {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(Icons.search,
-                size: 64,
-                color: theme.colorScheme.outline),
+            Icon(Icons.search, size: 64, color: theme.colorScheme.outline),
             const SizedBox(height: 16),
             Text(
               '输入关键词搜索文章',
@@ -123,11 +122,14 @@ class _SearchPageState extends State<SearchPage> {
             article: article,
             showDivider: index != _results.length - 1,
             onTap: () {
+              if (article.isExternal) {
+                openExternalUrl(article.url);
+                return;
+              }
               Navigator.push(
                 context,
                 MaterialPageRoute(
-                  builder: (_) =>
-                      ArticleDetailPage(article: article),
+                  builder: (_) => ArticleDetailPage(article: article),
                 ),
               );
             },
