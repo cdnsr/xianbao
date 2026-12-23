@@ -188,6 +188,11 @@ void main() {
       expect(item.isExternal, isTrue);
       expect(item.figureAsset, 'assets/cateicon/32.png');
     });
+
+    test('新分类图标 cg33（卡农社区）与 cgfa 都有本地资源', () {
+      expect(ArticleListItem.figureAssetFor('cg33'), 'assets/cateicon/33.png');
+      expect(ArticleListItem.figureAssetFor('cgfa'), 'assets/cateicon/fa.png');
+    });
   });
 
   group('CategoryItem.parsePageTitle', () {

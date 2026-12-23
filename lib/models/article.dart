@@ -141,8 +141,8 @@ class ArticleListItem {
   static const Set<String> _figureAssets = {
     '1', '2', '3', '4', '5', '6', '7', '8', '9', '10', '11', '12', '13',
     '14', '16', '17', '18', '19', '20', '22', '23', '24', '25', '27', '28',
-    '30', '31', '32', '10-jd', '10-other', '10-pdd', '10-tb', '10-tb_jd',
-    '10-tuan', 'wx',
+    '30', '31', '32', '33', '10-jd', '10-other', '10-pdd', '10-tb', '10-tb_jd',
+    '10-tuan', 'wx', 'fa',
   };
 
   Map<String, Object?> toJson() => {

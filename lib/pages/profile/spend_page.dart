@@ -7,6 +7,7 @@ import '../../utils/error_message.dart';
 import '../../utils/external_link.dart';
 import '../../widgets/load_error_view.dart';
 import 'ucenter_list_page.dart';
+import 'ucenter_view_page.dart';
 
 /// 消费管理：积分 / 会员等级概览 + 充值、订单、流水入口。
 ///
@@ -72,7 +73,7 @@ class _SpendPageState extends State<SpendPage> {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('消费管理'), centerTitle: true),
+      appBar: AppBar(title: const Text('我的资产'), centerTitle: true),
       body: RefreshIndicator(onRefresh: _load, child: _buildBody()),
     );
   }
@@ -144,6 +145,19 @@ class _SpendPageState extends State<SpendPage> {
             onTap: () => Navigator.push(
               context,
               MaterialPageRoute(builder: (_) => const LiuShuiPage()),
+            ),
+          ),
+          (
+            label: '用户提现',
+            icon: Icons.account_balance_outlined,
+            onTap: () => Navigator.push(
+              context,
+              MaterialPageRoute(
+                builder: (_) => const UcenterViewPage(
+                  route: 'grp-component/AssetHub?pane=tixian',
+                  title: '用户提现',
+                ),
+              ),
             ),
           ),
         ]),
@@ -348,8 +362,7 @@ class _LiuShuiPageState extends State<LiuShuiPage> {
                 ),
               ),
             ),
-          for (final row in table.rows)
-            _buildRow(theme, table.headers, row),
+          for (final row in table.rows) _buildRow(theme, table.headers, row),
         ],
         const SizedBox(height: 16),
       ],

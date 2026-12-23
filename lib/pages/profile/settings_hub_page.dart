@@ -14,7 +14,7 @@ class SettingsHubPage extends StatelessWidget {
 
   const SettingsHubPage({
     super.key,
-    this.title = '基本设置',
+    this.title = '外观偏好',
     this.keys = ucenterBasicSettingsKeys,
     this.note = '设置页由网站提供，App 内用内置网页打开；登录状态已自动同步。',
   });
@@ -79,7 +79,7 @@ class TransferHubPage extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) => const SettingsHubPage(
-    title: '商品转链',
+    title: '转链设置',
     keys: ucenterTransferKeys,
     note: '转链需要各平台联盟的密钥，保存后由服务端在打开文章时替换链接。',
   );

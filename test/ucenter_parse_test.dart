@@ -378,6 +378,13 @@ void main() {
       expect(page.rows.last.actionId, '88122');
     });
 
+    test('工单行操作列改用 data-type-id（2026-12 改版）', () {
+      final page = UcenterTablePage.fromJson(r'''{"code":0,"count":1,"data":[
+          {"Title":"<a href=\"/haodan/1.html\">测试工单</a>","Type":"普通工单","Status":"待处理","Time":"2026-12-23 10:00:00","Caozuo":"<a class=\"layui-btn layui-btn-xs\" data-type-id=\"4521\">查看</a>"}
+        ]}''');
+      expect(page.rows.single.actionId, '4521');
+    });
+
     test('code 1001 = 会话失效', () {
       final page = UcenterTablePage.fromJson(_needLoginJson);
       expect(page.needLogin, isTrue);
@@ -425,10 +432,7 @@ void main() {
       expect(zhidemai.containsKey('channel'), isFalse);
       expect(UcenterFilterTarget.zhidemai.endpoint, 'zhidemaifilter_fun.php');
 
-      // 2026-12 网站新增慢慢买监控词，同样是独立端点且不带 channel。
-      final manmanmai = UcenterFilterTarget.manmanmai.params(act: 'list');
-      expect(manmanmai.containsKey('channel'), isFalse);
-      expect(UcenterFilterTarget.manmanmai.endpoint, 'manmanmaifilter_fun.php');
+      // 2026-12 网站下线慢慢买频道（接口回「慢慢买频道已下线」），App 已移除入口。
 
       // 带 id / 分页时也照常拼参数。
       final withId = UcenterFilterTarget.haodan.params(

@@ -28,55 +28,68 @@ class UcenterSettingsSpec {
   });
 }
 
-/// 基本设置入口（浏览 / 顶部导航 / 摸鱼 / 自定义 CSS / 自定义 JS）。
+/// 基本设置入口（外观偏好 / 顶部导航 / 侧边栏目 / 摸鱼 / 自定义 CSS / 自定义 JS）。
 ///
-/// 新版把「实时线报设置」并进了浏览设置，原来的 `Shezhi_shishi` 已不在菜单里。
+/// 2026-12 网站把这几页收进新版「外观偏好」页（`AppearanceHub`），旧路由
+/// `Shezhi_*` 仍会跳转；这里直接用新版分组路由，少一次重定向。
 const Map<String, UcenterSettingsSpec> ucenterSettingsSpecs = {
   'jiben': UcenterSettingsSpec(
-    route: 'Shezhi_jiben',
+    route: 'grp-Shezhi/AppearanceHub?pane=jiben',
     type: 'jiben_liulan',
     title: '优化浏览设置',
     description: '标题标红、分页方式、新标签页',
   ),
+  'waiguan': UcenterSettingsSpec(
+    route: 'grp-Shezhi/AppearanceHub?pane=waiguan',
+    type: 'view_save',
+    title: '主题外观设置',
+    description: '主题配色、字号、列表密度与定时换主题',
+  ),
   'daohang': UcenterSettingsSpec(
-    route: 'Shezhi_daohang',
+    route: 'grp-Shezhi/AppearanceHub?pane=daohang',
     type: 'jiben_daohang',
     title: '顶部导航设置',
     description: '电脑端 / 手机端顶部导航',
   ),
+  'cebian': UcenterSettingsSpec(
+    route: 'grp-Shezhi/AppearanceHub?pane=cebian',
+    type: 'jiben_cebian',
+    title: '侧边栏目设置',
+    description: '首页、分类页、文章页与其它页面的侧边栏目',
+  ),
   'moyu': UcenterSettingsSpec(
-    route: 'Shezhi_moyu',
+    route: 'grp-Shezhi/AppearanceHub?pane=moyu',
     type: 'jiben_moyu',
     title: '优化摸鱼设置',
     description: '伪装标题、图标与轮换',
   ),
   'css': UcenterSettingsSpec(
-    route: 'Shezhi_css',
+    route: 'grp-Shezhi/AppearanceHub?pane=css',
     type: 'jiben_css',
     title: '自定义 CSS 样式',
     description: '自定义 CSS 样式',
   ),
   'js': UcenterSettingsSpec(
-    route: 'Shezhi_js',
+    route: 'grp-Shezhi/AppearanceHub?pane=js',
     type: 'jiben_js',
     title: '自定义 JS 脚本',
     description: '自定义 JS 脚本',
   ),
   // 商品转链（同一套 shezhi_fun.php 表单，字段是各平台的密钥与格式）
   'zhuanlian_taobao': UcenterSettingsSpec(
-    route: 'Shezhi_zhuanlian',
+    route: 'grp-Zhuanlian/ZhuanlianHub?pane=taobao',
     type: 'zhuanlian_taobao',
     title: '淘宝转链设置',
     description: 'AppKey / AppSecret / PID 与链接格式',
   ),
   'zhuanlian_jingdong': UcenterSettingsSpec(
-    route: 'ZhuanlianJd',
+    route: 'grp-Zhuanlian/ZhuanlianHub?pane=jd',
     type: 'zhuanlian_jingdong',
     title: '京东转链设置',
     description: '联盟 unionId / positionId 与链接格式',
   ),
   'zhuanlian_pinduoduo': UcenterSettingsSpec(
-    route: 'ZhuanlianPdd',
+    route: 'grp-Zhuanlian/ZhuanlianHub?pane=pdd',
     type: 'zhuanlian_pinduoduo',
     title: '拼多多转链设置',
     description: 'AppKey / AppSecret / PID 与链接格式',
@@ -86,7 +99,9 @@ const Map<String, UcenterSettingsSpec> ucenterSettingsSpecs = {
 /// 基本设置入口。
 const List<String> ucenterBasicSettingsKeys = [
   'jiben',
+  'waiguan',
   'daohang',
+  'cebian',
   'moyu',
   'css',
   'js',

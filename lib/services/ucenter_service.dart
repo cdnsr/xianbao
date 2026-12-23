@@ -149,11 +149,10 @@ class UcenterCheckInStatus {
 
 /// 一个筛选页的接口位置。
 ///
-/// 网站各筛选页并不是同一个接口：首页/豆瓣/微博/好单/全局(服务端)/全局(用户端)
+/// 网站各筛选页并不是同一个接口：首页/豆瓣/微博/好单/榜单/全局(服务端)/全局(用户端)
 /// 走 `userfilter_fun.php` 并用 `channel` 区分；**值得买监控词是独立端点
 /// `zhidemaifilter_fun.php`，且不带 channel**（带 channel 会被服务端拒为
-/// 「频道参数错误」）。排行榜单筛选不是规则行表格，是整表单页面，另用
-/// [UcenterSettingsSpec] 那一套处理。
+/// 「频道参数错误」）。2026-12 起这些频道（含榜单）都是同一套规则行表格。
 class UcenterFilterTarget {
   /// `json/` 下的文件名。
   final String endpoint;
@@ -202,7 +201,10 @@ class UcenterFilterTarget {
     'guanzhu3',
   );
 
-  /// 排行榜单筛选：整表单页面（`userfilter_fun.php` + channel=bangdan）。
+  /// 排行榜单筛选：规则行页（`userfilter_fun.php` + channel=bangdan）。
+  ///
+  /// 2026-12 网站改版后榜单也换成和频道筛选同一套规则行组件（UcFilterList），
+  /// 不再是整表单页面。
   static const UcenterFilterTarget bangdan = UcenterFilterTarget(
     'userfilter_fun.php',
     'bangdan',
@@ -211,12 +213,6 @@ class UcenterFilterTarget {
   /// 值得买监控词：独立端点，无 channel。
   static const UcenterFilterTarget zhidemai = UcenterFilterTarget(
     'zhidemaifilter_fun.php',
-    null,
-  );
-
-  /// 慢慢买监控词：独立端点，无 channel（2026-12 网站新增）。
-  static const UcenterFilterTarget manmanmai = UcenterFilterTarget(
-    'manmanmaifilter_fun.php',
     null,
   );
 
@@ -585,8 +581,10 @@ class UcenterService {
   );
 
   /// 关闭工单。
+  ///
+  /// 2026-12 改版后参数名从 `id` 改成 `gid`（网站 `Gongdanlist` 页的调用）。
   Future<UcenterResult> closeTicket(String id) =>
-      _postJson('Get.php', data: {'act': 'GongDanClose', 'id': id});
+      _postJson('Get.php', data: {'act': 'GongDanClose', 'gid': id});
 
   // -------------------------------------------------------------- 每日签到
 
@@ -652,7 +650,8 @@ class UcenterService {
     target.endpoint,
     data: {
       ...target.params(act: 'switchs', id: id),
-      'status': enabled ? 'true' : 'false',
+      // 网站新版规则列表传 1/0（旧版布尔串也能被服务端解析，但按现行口径对齐）。
+      'status': enabled ? '1' : '0',
     },
   );
 
@@ -849,19 +848,32 @@ class UcenterService {
       _postJson('Get.php', data: {'act': 'UserImgSave', 'url': url});
 
   /// 重置密码（`Get.php act=newpassword`）。
+  ///
+  /// 2026-12 改版后改密成功网站还会再调一次 `Get.php act=getpassadmin` 刷新
+  /// 会话（否则旧会话可能被注销）；这里照做，失败不影响改密结果。
   Future<UcenterResult> changePassword({
     required String oldPassword,
     required String newPassword,
     required String confirmPassword,
-  }) => _postJson(
-    'Get.php',
-    data: {
-      'act': 'newpassword',
-      'pass': oldPassword,
-      'newpass': newPassword,
-      'newpass_s': confirmPassword,
-    },
-  );
+  }) async {
+    final result = await _postJson(
+      'Get.php',
+      data: {
+        'act': 'newpassword',
+        'pass': oldPassword,
+        'newpass': newPassword,
+        'newpass_s': confirmPassword,
+      },
+    );
+    if (result.ok) {
+      try {
+        await _postJson('Get.php', data: {'act': 'getpassadmin'});
+      } catch (_) {
+        // 刷新会话失败不改变改密结果。
+      }
+    }
+    return result;
+  }
 
   /// 绑定邮箱第一步：校验邮箱并发送 6 位验证码。
   ///

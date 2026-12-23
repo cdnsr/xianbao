@@ -30,17 +30,26 @@ class UcenterTableRow {
     return null;
   }
 
-  /// 操作列里内联 JS 调用的记录 id：`del_coll('123')` / `del_gongdan('123')` 等。
+  /// 操作列里内联 JS 调用的记录 id：`del_coll('123')` / `del_comm('123')` 等。
   ///
   /// 服务端把 id 直接写在操作列 HTML 里，没有独立的 id 字段，所以按 JS 参数提取。
+  /// 2026-12 改版后工单行的操作列改用 `data-type-id="123"`（不再有内联 JS 调用），
+  /// 所以两种形式都认；优先看操作列，避免正文里的括号被误当成 id。
   String? get actionId {
-    final html = raw.values.firstWhere(
-      (value) => value.contains("('") || value.contains('("'),
-      orElse: () => '',
-    );
-    if (html.isEmpty) return null;
-    final match = RegExp(r"""\(['"](\d+)['"]\)""").firstMatch(html);
-    return match?.group(1);
+    final candidates = <String>[
+      raw['Caozuo'] ?? '',
+      raw['CaozuoDel'] ?? '',
+      raw['CaozuoEdit'] ?? '',
+      ...raw.values,
+    ];
+    for (final html in candidates) {
+      if (html.isEmpty) continue;
+      final dataId = RegExp(r'''data-type-id=["'](\d+)["']''').firstMatch(html);
+      if (dataId != null) return dataId.group(1);
+      final call = RegExp(r"""\(['"](\d+)['"]\)""").firstMatch(html);
+      if (call != null) return call.group(1);
+    }
+    return null;
   }
 
   factory UcenterTableRow.fromMap(Map<String, dynamic> map) {

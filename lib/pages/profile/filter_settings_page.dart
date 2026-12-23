@@ -4,7 +4,7 @@ import '../../services/ucenter_service.dart';
 import 'rule_rows_page.dart';
 import 'ucenter_view_page.dart';
 
-/// 一个筛选入口：规则行页（表格）或整表单页。
+/// 一个筛选入口：规则行页（表格）或内置网页页（新版合并页里的子页）。
 class _ChannelEntry {
   final String title;
   final String description;
@@ -12,7 +12,7 @@ class _ChannelEntry {
   /// 规则行页用：接口位置。
   final UcenterFilterTarget? target;
 
-  /// 整表单页用：新版用户中心的哈希路由。
+  /// 内置网页页用：新版用户中心的哈希路由。
   final String? route;
 
   const _ChannelEntry.rows({
@@ -21,17 +21,19 @@ class _ChannelEntry {
     required UcenterFilterTarget this.target,
   }) : route = null;
 
-  const _ChannelEntry.form({
+  const _ChannelEntry.link({
     required this.title,
     required this.description,
     required String this.route,
   }) : target = null;
 }
 
-/// 筛选设置：各频道的规则行 / 表单 + 历史筛选数据。
+/// 筛选设置：各频道的规则行 + 屏蔽管理 + 历史筛选数据。
 ///
-/// 各页在网站上的实现并不一样（见 [UcenterFilterTarget]）：首页/豆瓣/微博/好单/两个
-/// 全局页是规则行表格，值得买是独立端点且不带 channel，排行榜单是一张整表单。
+/// 2026-12 网站把原来的「网站筛选设置」收成一页「筛选屏蔽」：频道筛选（首页/豆瓣/
+/// 微博/好单/值得买/榜单，都是规则行表格）、全站筛选（服务端/用户端）和屏蔽管理。
+/// 慢慢买频道已下线（`manmanmaifilter_fun.php` 直接回「慢慢买频道已下线」），
+/// 这里不再提供入口。
 class FilterSettingsPage extends StatelessWidget {
   const FilterSettingsPage({super.key});
 
@@ -66,14 +68,9 @@ class FilterSettingsPage extends StatelessWidget {
       target: UcenterFilterTarget.zhidemai,
     ),
     _ChannelEntry.rows(
-      title: '慢慢买监控词',
-      description: '慢慢买条目的监控词（独立接口）',
-      target: UcenterFilterTarget.manmanmai,
-    ),
-    _ChannelEntry.form(
       title: '排行榜单筛选',
       description: '排行榜与热帖的筛选条件',
-      route: 'bangdanfilter',
+      target: UcenterFilterTarget.bangdan,
     ),
     _ChannelEntry.rows(
       title: '全局列表筛选（服务端）',
@@ -85,13 +82,18 @@ class FilterSettingsPage extends StatelessWidget {
       description: '浏览器本地过滤，词量上限 5000',
       target: UcenterFilterTarget.globalFe,
     ),
+    _ChannelEntry.link(
+      title: '屏蔽管理',
+      description: '推送全局屏蔽词与各频道屏蔽条件汇总',
+      route: 'FilterHub?pane=block',
+    ),
   ];
 
   @override
   Widget build(BuildContext context) {
     final theme = Theme.of(context);
     return Scaffold(
-      appBar: AppBar(title: const Text('筛选设置'), centerTitle: true),
+      appBar: AppBar(title: const Text('筛选屏蔽'), centerTitle: true),
       body: ListView(
         padding: const EdgeInsets.symmetric(vertical: 8),
         children: [
@@ -112,7 +114,7 @@ class FilterSettingsPage extends StatelessWidget {
               context,
               MaterialPageRoute(
                 builder: (_) => const UcenterViewPage(
-                  route: 'Shaixuan_history',
+                  route: 'LegacyData?tab=filter',
                   title: '历史筛选数据',
                 ),
               ),

@@ -668,3 +668,41 @@ Flutter 侧实现：`lib/services/ucenter_service.dart`（接口）、`lib/model
 ### 5. 分类图标
 
 - 新增 `assets/cateicon/32.png`（慢慢买），`figureAssetFor` 已收录 `cg32`。
+
+---
+
+## 七、2026-12-23 改版适配（v1.5.19）
+
+网站 2026-12-21 发布《12 月更新汇总》，用户中心与分类图标又有调整，App 已同步：
+
+### 1. 分类图标
+
+- 主题样式新增 `cg33`（卡农社区）与 `cgfa`，本地补了
+  `assets/cateicon/33.png` / `fa.png`，`figureAssetFor` 已收录。
+- 首页/分类页里非频道条目的 `data-catename` 可能为空，分类名在
+  `data-catename-v2`（如「卡农社区」「小嘀咕」）；图标类仍是 `figure.cgN`。
+
+### 2. 用户中心菜单收拢
+
+- 侧栏从 37 项收成 11 项：筛选合并为 `FilterHub`（频道筛选 / 全站筛选 / 屏蔽管理），
+  推送合并为 `PushHub`（渠道 / 规则 / 设备托管 / 日志 / 更多设置），资产、内容、
+  账号安全、外观偏好、转链设置各自成 Hub；旧路由仍由前端重定向。
+- 新路由分组：`/grp-Tuisong/PushHub?pane=…`、`/grp-account/SecurityHub?pane=…`、
+  `/grp-component/AssetHub?pane=…`、`/grp-Shezhi/AppearanceHub?pane=…`、
+  `/grp-Zhuanlian/ZhuanlianHub?pane=…`、`/FilterHub?pane=…`、`/LegacyData?tab=…`。
+- App 已补入口：筛选屏蔽里的「屏蔽管理」、推送中心的「设备托管 / 更多设置」、
+  外观偏好的「主题外观设置 / 侧边栏目设置」、账号安全的「登录设备 / 令牌管理 /
+  AI 设置与令牌」、我的资产的「用户提现」。
+- **慢慢买频道下线**：`/category-manmanmai/` 301 到好单，`manmanmaifilter_fun.php`
+  直接回「慢慢买频道已下线」；App 移除了慢慢买监控词入口（平台条目的历史解析保留）。
+
+### 3. 接口变化
+
+- **榜单筛选**：`userfilter_fun.php?channel=bangdan` 从整表单改成和频道筛选同一套
+  规则行（`act=list/edit_html/edit_save/switchs/deldata`），App 改用规则行页。
+- **工单关闭**：`Get.php act=GongDanClose` 的参数从 `id` 改为 `gid`；
+  工单列表操作列 id 改为 `data-type-id="…"`，`UcenterTableRow.actionId` 两种都认。
+- **规则开关**：`act=switchs` 的 `status` 网站现传 `1/0`，App 对齐。
+- **改密会话**：`newpassword` 成功后网站会再调 `Get.php act=getpassadmin` 刷新会话，
+  App 已补这一步。
+- **值得买监控词**仍是独立端点 `zhidemaifilter_fun.php`（不带 channel），行为不变。

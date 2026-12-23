@@ -20,6 +20,7 @@ import 'settings_hub_page.dart';
 import 'push_settings_page.dart';
 import 'spend_page.dart';
 import 'ucenter_list_page.dart';
+import 'ucenter_view_page.dart';
 
 /// 用户中心（原生，替代原来的 WebView 页面）。
 ///
@@ -133,6 +134,36 @@ class _ProfilePageState extends State<ProfilePage> {
           icon: Icons.password_outlined,
           label: '重置密码',
           onTap: () => _push(const PasswordPage()),
+        ),
+        AvatarMenuItem(
+          icon: Icons.devices_other_outlined,
+          label: '登录设备',
+          onTap: () => _push(
+            const UcenterViewPage(
+              route: 'grp-account/SecurityHub?pane=device',
+              title: '登录设备',
+            ),
+          ),
+        ),
+        AvatarMenuItem(
+          icon: Icons.key_outlined,
+          label: '令牌管理',
+          onTap: () => _push(
+            const UcenterViewPage(
+              route: 'grp-account/SecurityHub?pane=token',
+              title: '令牌管理',
+            ),
+          ),
+        ),
+        AvatarMenuItem(
+          icon: Icons.smart_toy_outlined,
+          label: 'AI 设置与令牌',
+          onTap: () => _push(
+            const UcenterViewPage(
+              route: 'grp-account/SecurityHub?pane=ai',
+              title: 'AI 设置与令牌',
+            ),
+          ),
         ),
         AvatarMenuItem(
           icon: Icons.logout,
@@ -354,42 +385,38 @@ class _ProfilePageState extends State<ProfilePage> {
       ),
       (
         icon: Icons.tune,
-        label: '基本设置',
+        label: '外观偏好',
         onTap: () => _push(const SettingsHubPage()),
       ),
       (
         icon: Icons.notifications_active_outlined,
-        label: '推送设置',
+        label: '推送中心',
         onTap: () => _push(const PushSettingsPage()),
       ),
       (
         icon: Icons.filter_alt_outlined,
-        label: '筛选设置',
+        label: '筛选屏蔽',
         onTap: () => _push(const FilterSettingsPage()),
       ),
       (
         icon: Icons.link,
-        label: '商品转链',
+        label: '转链设置',
         onTap: () => _push(const TransferHubPage()),
       ),
       (
         icon: Icons.support_agent_outlined,
         label: '工单系统',
-        onTap: () => _push(
-          const UcenterListPage(specKey: 'tickets'),
-        ),
+        onTap: () => _push(const UcenterListPage(specKey: 'tickets')),
       ),
       (
         icon: Icons.account_balance_wallet_outlined,
-        label: '消费管理',
+        label: '我的资产',
         onTap: _openSpend,
       ),
       (
         icon: Icons.mode_comment_outlined,
         label: '评论管理',
-        onTap: () => _push(
-          const UcenterListPage(specKey: 'comments'),
-        ),
+        onTap: () => _push(const UcenterListPage(specKey: 'comments')),
       ),
     ];
 
@@ -455,6 +482,5 @@ class _ProfilePageState extends State<ProfilePage> {
 
   void _openSpend() => _push(const SpendPage());
 
-  void _openCollect() =>
-      _push(const CollectListPage(), reload: true);
+  void _openCollect() => _push(const CollectListPage(), reload: true);
 }
